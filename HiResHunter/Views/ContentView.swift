@@ -63,17 +63,20 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 180)
-            if compact {
-                statusBadge.labelStyle(.iconOnly)
-            } else {
-                statusBadge.lineLimit(1)
-            }
-            if engine.state == .running {
-                Text(String(format: "%.1f kHz", engine.sampleRate / 1000))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Theme.label)
-                    .fixedSize()
-                    .help("Mac の出力デバイスのサンプルレート")
+            // The system-audio status would be confused with the file's own rate in file mode.
+            if mode == .realtime {
+                if compact {
+                    statusBadge.labelStyle(.iconOnly)
+                } else {
+                    statusBadge.lineLimit(1)
+                }
+                if engine.state == .running {
+                    Text(String(format: "%.1f kHz", engine.sampleRate / 1000))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.label)
+                        .fixedSize()
+                        .help("Mac の出力デバイスのサンプルレート")
+                }
             }
             Spacer()
 
