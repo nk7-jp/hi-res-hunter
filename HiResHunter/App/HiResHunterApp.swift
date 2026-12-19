@@ -5,6 +5,7 @@ struct HiResHunterApp: App {
     @State private var engine = AnalysisEngine()
     @State private var store = LayoutStore()
     @State private var miniPanel = MiniPanelController()
+    @State private var fileModel = FileAnalysisModel()
 
     var body: some Scene {
         WindowGroup("Hi-Res Hunter") {
@@ -12,6 +13,7 @@ struct HiResHunterApp: App {
                 .environment(engine)
                 .environment(store)
                 .environment(miniPanel)
+                .environment(fileModel)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 760)

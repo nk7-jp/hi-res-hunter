@@ -91,6 +91,15 @@ final class LoudnessMeter {
         }
     }
 
+    /// Values with integrated loudness and range computed from everything so far
+    /// (they are otherwise refreshed once per second).
+    func finalValues() -> Values {
+        var v = values
+        v.integrated = Self.gatedLoudness(momentaryPowers, relativeGate: -10)
+        v.range = Self.loudnessRange(shortTermPowers)
+        return v
+    }
+
     static func lufs(_ power: Double) -> Double {
         power > 0 ? -0.691 + 10 * log10(power) : -.infinity
     }
