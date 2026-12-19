@@ -120,9 +120,15 @@ final class LayoutStore {
 
     func add(_ kind: BlockKind) {
         var layout = current
-        let size = kind.defaultSize
-        let spot = firstFreeSpot(in: layout, w: size.w, h: size.h) ?? (0, 0)
-        layout.blocks.append(PlacedBlock(kind: kind, x: spot.0, y: spot.1, w: size.w, h: size.h))
+        // Fall back to the smallest size before letting the new block cover another one.
+        var size = kind.defaultSize
+        var spot = firstFreeSpot(in: layout, w: size.w, h: size.h)
+        if spot == nil, let small = firstFreeSpot(in: layout, w: kind.minSize.w, h: kind.minSize.h) {
+            size = kind.minSize
+            spot = small
+        }
+        let (x, y) = spot ?? (0, 0)
+        layout.blocks.append(PlacedBlock(kind: kind, x: x, y: y, w: size.w, h: size.h))
         current = layout
     }
 

@@ -12,7 +12,7 @@ struct FileReport {
     var fftSize = 8192
     var spectrogram: CGImage?           // linear frequency, whole file
     var cutoffHz: Double?               // highest frequency with real content
-    var cutoffSteepness: Double = 0     // dB drop across ±0.5 kHz of the cutoff
+    var cutoffSteepness: Double = 0     // dB drop at the cutoff, 0 if the signal fades out gradually
     var verdict = Verdict(level: .unknown, title: "", detail: "")
 
     // Bits
@@ -223,7 +223,8 @@ final class FileAnalyzer {
         report.maxSpectrum = powerMax.map { $0 > 1e-20 ? 10 * log10($0) : -200 }
         report.spectrogram = makeImage(sgPixels, width: sgW, height: sgH)
         let (cutoff, steep) = detectCutoff(report.averageSpectrum, sampleRate: rate, fftSize: fftSize)
-        report.cutoffHz = cutoff
+        // DSD noise shaping fills the top of the band, so a cutoff means nothing there.
+        report.cutoffHz = info.isDSD ? nil : cutoff
         report.cutoffSteepness = steep
 
         // Bits
@@ -311,45 +312,47 @@ final class FileAnalyzer {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    /// Finds the highest frequency that still carries signal above the noise floor.
-    /// Returns the cutoff in Hz and how sharply the level falls there (dB over ±500 Hz).
+    /// Finds where the high end stops.
+    ///
+    /// Resampling and lossy encoders leave a wall: the level collapses within about 1 kHz and stays
+    /// down up to Nyquist. A natural recording fades out gradually instead, so only a wall counts as
+    /// evidence; without one, the result is the frequency where the signal sinks into the noise floor.
+    /// - Returns: the frequency in Hz (nil for silence) and the height of the wall in dB (0 if none).
     static func detectCutoff(_ spectrumDB: [Float], sampleRate: Double, fftSize: Int) -> (Double?, Double) {
         let binHz = sampleRate / Double(fftSize)
         let n = spectrumDB.count
         guard n > 16 else { return (nil, 0) }
 
-        // Smooth over ~200 Hz.
-        let radius = max(1, Int(100 / binHz))
-        var smooth = [Float](repeating: 0, count: n)
-        var acc: Float = 0
-        var count = 0
-        for i in 0..<min(n, radius) { acc += spectrumDB[i]; count += 1 }
-        for i in 0..<n {
-            let add = i + radius, drop = i - radius - 1
-            if add < n { acc += spectrumDB[add]; count += 1 }
-            if drop >= 0 { acc -= spectrumDB[drop]; count -= 1 }
-            smooth[i] = acc / Float(max(count, 1))
+        var sums = [Double](repeating: 0, count: n + 1)
+        for i in 0..<n { sums[i + 1] = sums[i] + Double(spectrumDB[i]) }
+        func bin(_ hz: Double) -> Int { min(n, max(0, Int(hz / binHz))) }
+        func mean(_ from: Double, _ to: Double) -> Double {
+            let lo = min(bin(from), n - 1), hi = max(lo + 1, bin(to))
+            return (sums[hi] - sums[lo]) / Double(hi - lo)
         }
 
-        // Noise floor: the quietest 5 % of the band above 1 kHz.
-        let fromBin = max(1, Int(1000 / binHz))
-        let sorted = smooth[fromBin...].sorted()
-        let floor = sorted[sorted.count / 20]
-        // Reference level: the music's level around 1–4 kHz.
-        let refBins = smooth[fromBin..<min(n, Int(4000 / binHz))]
-        let ref = refBins.reduce(0, +) / Float(max(1, refBins.count))
-        guard ref - floor > 20 else { return (nil, 0) } // nothing to measure (silence or noise)
-        let threshold = floor + max(10, (ref - floor) * 0.2)
+        let nyquist = sampleRate / 2
+        let reference = mean(1000, 4000)
+        guard reference > -150 else { return (nil, 0) } // silence, or nothing but a few tones
 
-        // Highest bin above the threshold.
-        var cut = n - 1
-        while cut > fromBin && smooth[cut] < threshold { cut -= 1 }
-        let cutoff = Double(cut) * binHz
+        // Level in 700 Hz bands on both sides of each candidate; the gap skips the filter slope.
+        let step = 50.0
+        let candidates = Array(stride(from: 8000.0, through: nyquist - 600, by: step))
+        var wall: (hz: Double, drop: Double)?
+        var loudestAbove = -Double.infinity
+        for f in candidates.reversed() {
+            let below = mean(f - 1000, f - 300), above = mean(f + 300, f + 1000)
+            loudestAbove = max(loudestAbove, above)
+            let drop = below - above
+            if drop >= 20, below - loudestAbove >= 15, drop > (wall?.drop ?? 0) { wall = (f, drop) }
+        }
+        if let wall { return (wall.hz, wall.drop) }
 
-        let span = max(1, Int(500 / binHz))
-        let below = smooth[max(0, cut - span)]
-        let above = smooth[min(n - 1, cut + span)]
-        return (cutoff, Double(below - above))
+        // No wall: walk down from Nyquist until the level leaves the noise floor.
+        let bands = stride(from: 1000.0, to: nyquist - 250, by: 250).map { (hz: $0, level: mean($0, $0 + 250)) }
+        let floor = bands.map(\.level).sorted()[bands.count / 20]
+        let top = bands.last { $0.level > floor + 3 }
+        return (min(nyquist, (top?.hz ?? nyquist) + 250), 0)
     }
 
     /// TT DR meter: per channel, RMS of the loudest 20 % of 3-second blocks against the
@@ -372,29 +375,34 @@ final class FileAnalyzer {
     private static func verdict(for r: FileReport) -> FileReport.Verdict {
         let info = r.info
         let nyquist = info.sampleRate / 2
-        guard let cutoff = r.cutoffHz else {
-            return .init(level: .unknown, title: "判定できません", detail: "無音か、ノイズが多く高域の境目が見つかりませんでした。")
-        }
-        let kHz = String(format: "%.1f kHz", cutoff / 1000)
-        let steep = r.cutoffSteepness > 25
-        if info.isLossy {
-            return .init(level: .lossy, title: "非可逆圧縮（\(info.formatName)）",
-                         detail: "\(kHz) で高域が切れています。圧縮形式なので、ハイレゾではありません。")
-        }
         if info.isDSD {
             return .init(level: .genuine, title: "DSD",
-                         detail: "DSD は 20 kHz より上に量子化ノイズが増えるのが普通です。境目は \(kHz) 付近です。")
+                         detail: "DSD は 20 kHz より上に量子化ノイズが増えるため、高域の境目では判定しません。")
         }
-        // Signatures of lossy encoders: a steep wall around 16 kHz or 19–20.5 kHz.
-        if steep && ((15_000...16_800).contains(cutoff) || (18_800...20_600).contains(cutoff)) {
+        guard let cutoff = r.cutoffHz else {
+            return .init(level: .unknown, title: "判定できません", detail: "無音か、音の成分が少なすぎて高域を調べられませんでした。")
+        }
+        let kHz = String(format: "%.1f kHz", cutoff / 1000)
+        let steep = r.cutoffSteepness >= 20
+        if info.isLossy {
+            return .init(level: .lossy, title: "非可逆圧縮（\(info.formatName)）",
+                         detail: (steep ? "\(kHz) で高域が切れています。" : "") + "圧縮形式なので、ハイレゾではありません。")
+        }
+        // Lossy encoders cut somewhere between 16 and 20 kHz, depending on the bit rate.
+        if steep && (15_000...20_600).contains(cutoff) {
             return .init(level: .lossy, title: "MP3 / AAC などが元になっている疑い",
                          detail: "\(kHz) で急に切れています。非可逆圧縮の音源を変換したときの典型的な形です。")
         }
         if info.sampleRate > 50_000 {
-            if cutoff <= 24_500 {
-                let src = cutoff <= 22_500 ? "44.1 kHz" : "48 kHz"
+            // A wall just below the Nyquist frequency of a lower standard rate points to that rate.
+            let source = [44_100.0, 48_000, 88_200, 96_000].first { cutoff <= $0 / 2 * 1.02 }
+            if steep, let source, source < info.sampleRate * 0.9, cutoff >= source / 2 * 0.85 {
                 return .init(level: .suspicious, title: "アップサンプリングの疑い",
-                             detail: "\(Int(info.sampleRate / 1000)) kHz のファイルですが、\(kHz) より上がほぼ空です。\(src) の音源を変換した可能性があります。")
+                             detail: "\(Int(info.sampleRate / 1000)) kHz のファイルですが、\(kHz) より上がほぼ空です。\(String(format: "%g", source / 1000)) kHz の音源を変換した可能性があります。")
+            }
+            if cutoff <= 24_500 {
+                return .init(level: .unknown, title: "高域の情報は少なめ",
+                             detail: "\(kHz) あたりで自然にノイズへ埋もれています。不自然な切れ目はないので、アップサンプリングとは言い切れません。")
             }
             return .init(level: .genuine, title: "高域まで情報あり",
                          detail: "\(kHz) まで信号があります（ナイキスト \(String(format: "%.1f", nyquist / 1000)) kHz）。ハイレゾらしい特徴です。")

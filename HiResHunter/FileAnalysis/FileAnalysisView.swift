@@ -74,8 +74,19 @@ struct FileAnalysisView: View {
 struct FileReportView: View {
     let report: FileReport
     let onOpen: () -> Void
+    /// Below this height the cards would overlap, so the report scrolls instead.
+    private let minimumHeight: CGFloat = 720
 
     var body: some View {
+        GeometryReader { geo in
+            ScrollView(.vertical) {
+                content.frame(height: max(geo.size.height, minimumHeight))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 8) {
             header
             HStack(spacing: 8) {
@@ -170,7 +181,7 @@ struct FileReportView: View {
                 Text(v.detail).font(.system(size: 11)).foregroundStyle(Theme.value).fixedSize(horizontal: false, vertical: true)
                 if let c = report.cutoffHz {
                     row("高域の境目", String(format: "%.2f kHz", c / 1000))
-                    row("落ち込み", String(format: "%.0f dB / 1 kHz", report.cutoffSteepness))
+                    row("落ち込み", report.cutoffSteepness > 0 ? String(format: "%.0f dB", report.cutoffSteepness) : "なだらか")
                 }
                 Spacer(minLength: 0)
             }

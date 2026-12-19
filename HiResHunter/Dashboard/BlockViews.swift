@@ -25,7 +25,6 @@ struct BlockContent: View {
             VStack(spacing: 4) {
                 SpectrumBlock(model: engine.spectrumModel)
                     .frame(maxHeight: .infinity)
-                    .layoutPriority(1)
                 WaterfallBlock(model: engine.spectrogramModel)
                     .frame(maxHeight: .infinity)
             }
