@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Observation
@@ -45,6 +46,24 @@ final class AnalysisEngine {
     @ObservationIgnored private var bufL: [Float] = []
     @ObservationIgnored private var bufR: [Float] = []
     @ObservationIgnored private var tickCount = 0
+    /// Color space of the spectrogram image. Matching the display's own space lets
+    /// Core Animation show it without a per-frame color conversion. Touched only on `queue`.
+    @ObservationIgnored private var imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    @ObservationIgnored private var screenObserver: NSObjectProtocol?
+
+    init() {
+        updateColorSpace()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateColorSpace() }
+    }
+
+    /// Call on the main thread, e.g. when the window moves to another screen.
+    func updateColorSpace(for screen: NSScreen? = nil) {
+        guard let space = (screen ?? NSScreen.main)?.colorSpace?.cgColorSpace,
+              space.model == .rgb else { return }
+        queue.async { [self] in imageColorSpace = space }
+    }
 
     func start() {
         guard state != .running else { return }
@@ -131,8 +150,6 @@ final class AnalysisEngine {
         DispatchQueue.main.async { [weak self] in self?.snapshot = snap }
     }
 
-    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-
     private func makeImage(_ buffer: SpectrogramBuffer) -> CGImage? {
         let data = buffer.pixels.withUnsafeBytes { Data($0) }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
@@ -142,7 +159,7 @@ final class AnalysisEngine {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: buffer.width * 4,
-            space: Self.colorSpace,
+            space: imageColorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider,
             decode: nil,
