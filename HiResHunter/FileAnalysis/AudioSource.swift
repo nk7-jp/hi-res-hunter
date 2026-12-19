@@ -42,7 +42,7 @@ func openAudioSource(_ url: URL) throws -> AudioSource {
     case "dsf": return try DSDSource(url: url, container: .dsf)
     case "dff", "dsdiff": return try DSDSource(url: url, container: .dff)
     case "ogg", "opus", "oga":
-        throw AudioSourceError.unsupported("Ogg / Opus（次の更新で対応予定）")
+        throw AudioSourceError.unsupported("Ogg / Opus")
     default: return try AVFileSource(url: url)
     }
 }
