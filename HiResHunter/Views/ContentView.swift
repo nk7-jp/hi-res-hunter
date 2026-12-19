@@ -1,49 +1,96 @@
 import SwiftUI
 
-/// Phase 1: a fixed dashboard. Phase 2 replaces this with user-arranged blocks.
+/// Main window: header with layout controls, then the block dashboard.
 struct ContentView: View {
     @Environment(AnalysisEngine.self) private var engine
+    @Environment(LayoutStore.self) private var store
+    @Environment(MiniPanelController.self) private var miniPanel
+    @State private var renaming = false
+    @State private var newName = ""
 
     var body: some View {
-        let snap = engine.snapshot
         VStack(spacing: 8) {
             header
-            HStack(spacing: 8) {
-                BlockPanel(title: "Spectrum") { SpectrumView(snapshot: snap) }
-                BlockPanel(title: "Level") { LevelMeterView(snapshot: snap) }
-                    .frame(width: 300)
-            }
-            .frame(maxHeight: .infinity)
-            HStack(spacing: 8) {
-                BlockPanel(title: "Spectrogram") { SpectrogramView(snapshot: snap) }
-                BlockPanel(title: "Loudness (EBU R128)") {
-                    LoudnessView(snapshot: snap) { engine.resetStatistics() }
-                }
-                .frame(width: 410)
-                BlockPanel(title: "Stereo") { StereoView(snapshot: snap) }
-                    .frame(width: 360)
-            }
-            .frame(maxHeight: .infinity)
+            DashboardView()
         }
         .padding(8)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .frame(minWidth: 1200, minHeight: 640)
+        .frame(minWidth: 1000, minHeight: 600)
         .onAppear { engine.start() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
+            engine.updateColorSpace(for: (note.object as? NSWindow)?.screen)
+        }
+        .alert("レイアウト名を変更", isPresented: $renaming) {
+            TextField("名前", text: $newName)
+            Button("変更") { store.rename(store.currentID, to: newName) }
+            Button("キャンセル", role: .cancel) {}
+        }
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        @Bindable var store = store
+        return HStack(spacing: 12) {
             Text("Hi-Res Hunter")
                 .font(.system(size: 13, weight: .bold))
             statusBadge
             if engine.state == .running {
-                Text(String(format: "%.1f kHz", engine.snapshot.sampleRate / 1000))
+                Text(String(format: "%.1f kHz", engine.sampleRate / 1000))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Theme.label)
                     .help("Mac の出力デバイスのサンプルレート")
             }
             Spacer()
+
+            Picker("レイアウト", selection: $store.currentID) {
+                ForEach(store.layouts) { layout in
+                    Text(layout.name).tag(layout.id)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 170)
+
+            Menu {
+                Button("新しいレイアウト") { store.newLayout() }
+                Button("複製") { store.duplicateCurrent() }
+                Button("名前を変更…") {
+                    newName = store.current.name
+                    renaming = true
+                }
+                Divider()
+                Button("このレイアウトを削除", role: .destructive) { store.deleteCurrent() }
+                    .disabled(store.layouts.count < 2)
+                Button("初期レイアウトに戻す") { store.resetPresets() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 28)
+
+            if store.isEditing {
+                Menu {
+                    ForEach(BlockKind.allCases) { kind in
+                        Button(kind.japaneseName) { store.add(kind) }
+                    }
+                } label: {
+                    Label("ブロックを追加", systemImage: "plus")
+                }
+                .frame(width: 140)
+            }
+
+            Toggle(isOn: $store.isEditing) {
+                Label("編集", systemImage: "square.and.pencil")
+            }
+            .toggleStyle(.button)
+            .keyboardShortcut("e", modifiers: .command)
+
+            Button {
+                miniPanel.toggle(engine: engine, store: store)
+            } label: {
+                Label("常時表示", systemImage: miniPanel.isVisible ? "pip.fill" : "pip")
+            }
+            .help("画面の好きな位置に置ける小さなパネル（⌘⇧P）")
+
             Button(engine.state == .running ? "停止" : "開始") {
                 engine.state == .running ? engine.stop() : engine.start()
             }

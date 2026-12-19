@@ -1,0 +1,232 @@
+import Foundation
+import Observation
+
+/// The kinds of analysis blocks that can be placed on the dashboard or the mini panel.
+enum BlockKind: String, Codable, CaseIterable, Identifiable {
+    case spectrum, spectrogram, level, loudness, stereo, oscilloscope
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .spectrum: "Spectrum"
+        case .spectrogram: "Spectrogram"
+        case .level: "Level"
+        case .loudness: "Loudness (EBU R128)"
+        case .stereo: "Stereo"
+        case .oscilloscope: "Oscilloscope"
+        }
+    }
+
+    var japaneseName: String {
+        switch self {
+        case .spectrum: "スペクトラム"
+        case .spectrogram: "スペクトログラム"
+        case .level: "レベル"
+        case .loudness: "ラウドネス"
+        case .stereo: "ステレオ"
+        case .oscilloscope: "オシロスコープ"
+        }
+    }
+
+    /// Smallest size on the dashboard grid, in cells.
+    var minSize: (w: Int, h: Int) {
+        switch self {
+        case .level: (3, 2)
+        case .loudness: (4, 4)
+        case .stereo: (3, 3)
+        default: (2, 2)
+        }
+    }
+
+    /// Default size when added from the block library.
+    var defaultSize: (w: Int, h: Int) {
+        switch self {
+        case .spectrum, .spectrogram, .oscilloscope: (6, 3)
+        case .level: (3, 4)
+        case .loudness: (4, 4)
+        case .stereo: (4, 4)
+        }
+    }
+}
+
+/// A block placed on the grid. Coordinates are in grid cells from the top-left.
+struct PlacedBlock: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var kind: BlockKind
+    var x: Int
+    var y: Int
+    var w: Int
+    var h: Int
+}
+
+struct DashboardLayout: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var blocks: [PlacedBlock]
+}
+
+/// Saved dashboard layouts, the current one, and which blocks the mini panel shows.
+@Observable
+final class LayoutStore {
+    static let columns = 12
+    static let rows = 8
+
+    var layouts: [DashboardLayout] { didSet { save() } }
+    var currentID: UUID { didSet { save() } }
+    var panelKinds: [BlockKind] { didSet { save() } }
+    var isEditing = false
+
+    private static let key = "jp.nk7.HiResHunter.layouts.v1"
+
+    private struct Stored: Codable {
+        var layouts: [DashboardLayout]
+        var currentID: UUID
+        var panelKinds: [BlockKind]
+    }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let stored = try? JSONDecoder().decode(Stored.self, from: data),
+           !stored.layouts.isEmpty {
+            layouts = stored.layouts
+            currentID = stored.layouts.contains { $0.id == stored.currentID } ? stored.currentID : stored.layouts[0].id
+            panelKinds = stored.panelKinds
+        } else {
+            let presets = Self.presets
+            layouts = presets
+            currentID = presets[0].id
+            panelKinds = [.loudness, .level, .spectrum]
+        }
+    }
+
+    var current: DashboardLayout {
+        get { layouts.first { $0.id == currentID } ?? layouts[0] }
+        set {
+            guard let i = layouts.firstIndex(where: { $0.id == newValue.id }) else { return }
+            layouts[i] = newValue
+        }
+    }
+
+    // MARK: - Editing
+
+    func add(_ kind: BlockKind) {
+        var layout = current
+        let size = kind.defaultSize
+        let spot = firstFreeSpot(in: layout, w: size.w, h: size.h) ?? (0, 0)
+        layout.blocks.append(PlacedBlock(kind: kind, x: spot.0, y: spot.1, w: size.w, h: size.h))
+        current = layout
+    }
+
+    func remove(_ id: UUID) {
+        var layout = current
+        layout.blocks.removeAll { $0.id == id }
+        current = layout
+    }
+
+    func update(_ block: PlacedBlock) {
+        var layout = current
+        guard let i = layout.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+        var b = block
+        let minSize = b.kind.minSize
+        b.w = min(Self.columns, max(minSize.w, b.w))
+        b.h = min(Self.rows, max(minSize.h, b.h))
+        b.x = min(Self.columns - b.w, max(0, b.x))
+        b.y = min(Self.rows - b.h, max(0, b.y))
+        layout.blocks[i] = b
+        current = layout
+    }
+
+    /// Brings a block to the front (drawn last).
+    func bringToFront(_ id: UUID) {
+        var layout = current
+        guard let i = layout.blocks.firstIndex(where: { $0.id == id }), i != layout.blocks.count - 1 else { return }
+        layout.blocks.append(layout.blocks.remove(at: i))
+        current = layout
+    }
+
+    func newLayout() {
+        let layout = DashboardLayout(name: "レイアウト \(layouts.count + 1)", blocks: [])
+        layouts.append(layout)
+        currentID = layout.id
+        isEditing = true
+    }
+
+    func duplicateCurrent() {
+        var copy = current
+        copy.id = UUID()
+        copy.name = current.name + " のコピー"
+        copy.blocks = copy.blocks.map { var b = $0; b.id = UUID(); return b }
+        layouts.append(copy)
+        currentID = copy.id
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        guard let i = layouts.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
+        layouts[i].name = name
+    }
+
+    func deleteCurrent() {
+        guard layouts.count > 1 else { return }
+        let id = currentID
+        layouts.removeAll { $0.id == id }
+        currentID = layouts[0].id
+    }
+
+    func resetPresets() {
+        layouts = Self.presets
+        currentID = layouts[0].id
+    }
+
+    func togglePanelKind(_ kind: BlockKind) {
+        if let i = panelKinds.firstIndex(of: kind) {
+            panelKinds.remove(at: i)
+        } else {
+            panelKinds.append(kind)
+        }
+    }
+
+    // MARK: - Private
+
+    private func save() {
+        let stored = Stored(layouts: layouts, currentID: currentID, panelKinds: panelKinds)
+        if let data = try? JSONEncoder().encode(stored) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+
+    private func firstFreeSpot(in layout: DashboardLayout, w: Int, h: Int) -> (Int, Int)? {
+        for y in 0...(Self.rows - h) {
+            for x in 0...(Self.columns - w) {
+                let free = layout.blocks.allSatisfy { b in
+                    x + w <= b.x || b.x + b.w <= x || y + h <= b.y || b.y + b.h <= y
+                }
+                if free { return (x, y) }
+            }
+        }
+        return nil
+    }
+
+    private static var presets: [DashboardLayout] {
+        [
+            DashboardLayout(name: "リアルタイム監視", blocks: [
+                PlacedBlock(kind: .spectrum, x: 0, y: 0, w: 9, h: 4),
+                PlacedBlock(kind: .level, x: 9, y: 0, w: 3, h: 4),
+                PlacedBlock(kind: .spectrogram, x: 0, y: 4, w: 5, h: 4),
+                PlacedBlock(kind: .loudness, x: 5, y: 4, w: 4, h: 4),
+                PlacedBlock(kind: .stereo, x: 9, y: 4, w: 3, h: 4),
+            ]),
+            DashboardLayout(name: "ラウドネス重視", blocks: [
+                PlacedBlock(kind: .loudness, x: 0, y: 0, w: 5, h: 5),
+                PlacedBlock(kind: .level, x: 5, y: 0, w: 3, h: 5),
+                PlacedBlock(kind: .stereo, x: 8, y: 0, w: 4, h: 5),
+                PlacedBlock(kind: .oscilloscope, x: 0, y: 5, w: 12, h: 3),
+            ]),
+            DashboardLayout(name: "スペクトル精査", blocks: [
+                PlacedBlock(kind: .spectrogram, x: 0, y: 0, w: 12, h: 5),
+                PlacedBlock(kind: .spectrum, x: 0, y: 5, w: 9, h: 3),
+                PlacedBlock(kind: .level, x: 9, y: 5, w: 3, h: 3),
+            ]),
+        ]
+    }
+}
