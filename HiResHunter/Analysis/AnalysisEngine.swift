@@ -131,6 +131,8 @@ final class AnalysisEngine {
         DispatchQueue.main.async { [weak self] in self?.snapshot = snap }
     }
 
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
     private func makeImage(_ buffer: SpectrogramBuffer) -> CGImage? {
         let data = buffer.pixels.withUnsafeBytes { Data($0) }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
@@ -140,8 +142,8 @@ final class AnalysisEngine {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: buffer.width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+            space: Self.colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider,
             decode: nil,
             shouldInterpolate: false,

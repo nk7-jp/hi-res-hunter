@@ -18,7 +18,7 @@ final class StereoAnalyzer {
     private var scopeLevel: Float = 0
 
     private let windowLength: Int
-    private let maxPoints = 2048
+    private let maxPoints = 1024
     private var ll: [Float] = [], rr: [Float] = []
 
     init(sampleRate: Double) {

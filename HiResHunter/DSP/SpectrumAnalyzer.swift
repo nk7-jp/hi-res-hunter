@@ -98,7 +98,8 @@ final class SpectrogramBuffer {
         for i in pixels.indices { pixels[i] = 0xFF00_0000 }
     }
 
-    /// Dark → blue → magenta → orange → yellow → white, packed as ABGR little-endian (RGBA bytes).
+    /// Dark → blue → magenta → orange → yellow → white, packed as 0xAARRGGBB
+    /// (BGRA bytes in memory, the native layout for Core Graphics on Apple silicon).
     static func color(for value: Float) -> UInt32 {
         let v = min(1, max(0, value))
         let stops: [(Float, Float, Float)] = [
@@ -111,6 +112,6 @@ final class SpectrogramBuffer {
         let r = UInt32((a.0 + (b.0 - a.0) * f) * 255)
         let g = UInt32((a.1 + (b.1 - a.1) * f) * 255)
         let bl = UInt32((a.2 + (b.2 - a.2) * f) * 255)
-        return 0xFF00_0000 | (bl << 16) | (g << 8) | r
+        return 0xFF00_0000 | (r << 16) | (g << 8) | bl
     }
 }
