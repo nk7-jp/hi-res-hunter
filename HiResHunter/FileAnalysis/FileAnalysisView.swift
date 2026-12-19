@@ -105,8 +105,8 @@ struct FileReportView: View {
                 BlockPanel(title: "ラウドネス・ダイナミクス",
                            explanation: "曲全体の音量と抑揚。数値にカーソルを合わせると意味が出る。") { levelsCard }
                     .frame(minWidth: 280, maxWidth: .infinity)
-                BlockPanel(title: "ステレオ", explanation: Explain.block(.stereo)) { stereoCard }
-                    .frame(width: 200)
+                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
+                    .frame(width: 210)
                 BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
                     RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
                                 momentary: report.momentaryHistory, head: nil,
@@ -230,6 +230,24 @@ struct FileReportView: View {
 
     private var stereoCard: some View {
         VStack(alignment: .leading, spacing: 4) {
+            ZStack {
+                SpectrogramLayer(image: report.stereoDensity)
+                // Guides: L and R diagonals, as on the realtime goniometer.
+                GeometryReader { g in
+                    Path { p in
+                        p.move(to: .zero); p.addLine(to: CGPoint(x: g.size.width, y: g.size.height))
+                        p.move(to: CGPoint(x: g.size.width, y: 0)); p.addLine(to: CGPoint(x: 0, y: g.size.height))
+                    }
+                    .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                    Text("L").position(x: 8, y: 8)
+                    Text("R").position(x: g.size.width - 8, y: 8)
+                }
+                .font(.system(size: 9))
+                .foregroundStyle(Theme.label)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(maxWidth: .infinity, maxHeight: 140)
             row("位相相関", String(format: "%+.2f", report.correlation), warn: report.correlation < 0)
             row("S / M", Format.dB(report.sideToMidDB) + " dB")
             row("L − R", String(format: "%+.2f dB", report.balanceDB))

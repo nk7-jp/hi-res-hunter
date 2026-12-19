@@ -15,6 +15,8 @@ struct FileReport {
     var waterfall: CGImage?
     /// dB per spectrogram cell, `spectrogramColumns` columns of `spectrogramRows` values, row 0 = 0 Hz.
     var spectrogramDB: [Float] = []
+    /// Goniometer of the whole file as a density map: side across, mid up, green where samples gather.
+    var stereoDensity: CGImage?
     var spectrogramColumns = 0
     var spectrogramRows = 0
     var cutoffHz: Double?               // highest frequency with real content
@@ -144,6 +146,9 @@ final class FileAnalyzer {
 
         // Stereo
         var sLL = 0.0, sRR = 0.0, sLR = 0.0, sM = 0.0, sS = 0.0
+        let gonioSize = 160
+        var gonio = [UInt32](repeating: 0, count: gonioSize * gonioSize)
+        var gonioTick = 0
 
         func countBits(_ v: Float) {
             let q = Int32(max(-8_388_608, min(8_388_607, (v * scale).rounded())))
@@ -198,6 +203,14 @@ final class FileAnalyzer {
                 sLL += dl * dl; sRR += dr * dr; sLR += dl * dr
                 let m = (dl + dr) * 0.5, s = (dl - dr) * 0.5
                 sM += m * m; sS += s * s
+                // Every 4th sample is plenty for the density map. Full scale on one side reaches the edge.
+                gonioTick &+= 1
+                if gonioTick & 3 == 0 {
+                    let half = Double(gonioSize) / 2
+                    let gx = Int(half + (dr - dl) * 0.7071 * half / 1.05)
+                    let gy = Int(half - (dl + dr) * 0.7071 * half / 1.05)
+                    if gx >= 0, gx < gonioSize, gy >= 0, gy < gonioSize { gonio[gy * gonioSize + gx] &+= 1 }
+                }
 
                 // DR blocks
                 drSumL += dl * dl; drSumR += dr * dr
@@ -272,6 +285,7 @@ final class FileAnalyzer {
         }
         report.waterfall = makeImage(wfPixels, width: sgH, height: sgW)
         report.spectrogramDB = sgDB
+        report.stereoDensity = Self.densityImage(gonio, size: gonioSize)
         report.spectrogramColumns = sgW
         report.spectrogramRows = sgH
         let (cutoff, steep) = detectCutoff(report.averageSpectrum, sampleRate: rate, fftSize: fftSize)
@@ -379,6 +393,20 @@ final class FileAnalyzer {
             pixels[y * width + x] = SpectrogramBuffer.color(for: (db - floorDB) / -floorDB)
             dbGrid[x * height + (height - 1 - y)] = db
         }
+    }
+
+    /// Log-scaled counts as a green glow on black.
+    private static func densityImage(_ counts: [UInt32], size: Int) -> CGImage? {
+        let top = Double(counts.max() ?? 0)
+        guard top > 0 else { return nil }
+        let pixels = counts.map { c -> UInt32 in
+            guard c > 0 else { return 0xFF00_0000 }
+            let t = log(1 + Double(c)) / log(1 + top)          // 0…1
+            let g = UInt32(min(255, 40 + 215 * t))
+            let r = UInt32(min(255, 120 * t * t)), b = UInt32(min(255, 40 * t))
+            return 0xFF00_0000 | (r << 16) | (g << 8) | b
+        }
+        return makeImage(pixels, width: size, height: size)
     }
 
     private static func makeImage(_ pixels: [UInt32], width: Int, height: Int) -> CGImage? {
