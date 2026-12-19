@@ -44,6 +44,7 @@ final class AnalysisEngine {
     @ObservationIgnored private var peakHold: [Float] = []
     @ObservationIgnored private var bufL: [Float] = []
     @ObservationIgnored private var bufR: [Float] = []
+    @ObservationIgnored private var tickCount = 0
 
     func start() {
         guard state != .running else { return }
@@ -109,6 +110,10 @@ final class AnalysisEngine {
             }
         }
         spectrogram.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
+
+        // Analysis runs every ~16 ms; the UI is refreshed at half that rate (~30 fps).
+        tickCount += 1
+        guard tickCount % 2 == 0 else { return }
 
         var snap = AnalysisSnapshot()
         snap.sampleRate = spectrum.sampleRate

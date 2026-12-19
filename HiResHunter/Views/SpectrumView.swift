@@ -6,11 +6,17 @@ struct SpectrumView: View {
     var floorDB: Float = -120
 
     private var nyquist: Double { snapshot.sampleRate / 2 }
-    private let gridFrequencies: [Double] = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000, 80000]
-
     var body: some View {
+        ZStack {
+            // The grid only depends on the sample rate, so it is a separate view
+            // that SwiftUI does not redraw on every frame.
+            SpectrumGrid(nyquist: nyquist, floorDB: floorDB).equatable()
+            curves
+        }
+    }
+
+    private var curves: some View {
         Canvas { context, size in
-            drawGrid(context, size)
             if !snapshot.spectrumPeak.isEmpty {
                 context.stroke(path(snapshot.spectrumPeak, size), with: .color(Theme.peak.opacity(0.7)), lineWidth: 1)
             }
@@ -59,6 +65,27 @@ struct SpectrumView: View {
             if x == 0 { p.move(to: point) } else { p.addLine(to: point) }
         }
         return p
+    }
+
+}
+
+/// Static dB / frequency grid behind the spectrum.
+struct SpectrumGrid: View, Equatable {
+    let nyquist: Double
+    let floorDB: Float
+    private let gridFrequencies: [Double] = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000, 80000]
+
+    static func == (a: SpectrumGrid, b: SpectrumGrid) -> Bool {
+        a.nyquist == b.nyquist && a.floorDB == b.floorDB
+    }
+
+    var body: some View {
+        Canvas { context, size in drawGrid(context, size) }
+    }
+
+    private func y(_ db: Float, _ height: CGFloat) -> CGFloat {
+        let t = (min(0, max(floorDB, db)) - floorDB) / -floorDB
+        return height * CGFloat(1 - t)
     }
 
     private func drawGrid(_ context: GraphicsContext, _ size: CGSize) {
