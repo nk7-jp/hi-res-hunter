@@ -75,10 +75,13 @@ struct SpectrumView: View {
             context.stroke(Path { $0.move(to: CGPoint(x: xx, y: 0)); $0.addLine(to: CGPoint(x: xx, y: size.height)) },
                            with: .color(Theme.grid))
             // Skip labels that would collide with the previous one or run off the right edge.
-            guard xx - lastLabelX >= 36, size.width - xx >= 28 else { continue }
+            guard xx - lastLabelX >= 36 else { continue }
             lastLabelX = xx
+            // Near the right edge, put the label on the left side of its line.
+            let nearEdge = size.width - xx < 28
             context.draw(Text(Format.hz(f)).font(.system(size: 9)).foregroundStyle(Theme.label),
-                         at: CGPoint(x: xx + 2, y: size.height - 2), anchor: .bottomLeading)
+                         at: CGPoint(x: nearEdge ? xx - 2 : xx + 2, y: size.height - 2),
+                         anchor: nearEdge ? .bottomTrailing : .bottomLeading)
         }
     }
 }
