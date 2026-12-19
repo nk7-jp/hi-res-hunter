@@ -87,15 +87,18 @@ struct RadarCanvas: View {
             let hot = l >= 0
             context.stroke(circle(r), with: .color(hot ? Theme.warning.opacity(0.55) : Color.white.opacity(0.16)),
                            lineWidth: hot ? 1.2 : 1)
-            if l != 3 || R > 90 {
+            if (l != 3 || R > 90) && l != Self.rings[0] {
                 context.draw(Text("\(Int(l))").font(.system(size: 8, design: .monospaced))
                                 .foregroundStyle(hot ? Theme.warning : Theme.label),
                              at: CGPoint(x: c.x, y: c.y - r), anchor: .center)
             }
         }
 
-        // Lines. A gap in the data, or the realtime sweep, breaks the line.
-        func polyline(_ values: (Int) -> Float, color: (Int, Float) -> Color, width: CGFloat) {
+        // Lines. A gap in the data, or the realtime sweep, breaks the line. Segments are gathered
+        // into one path per colour and age step, so a 10-minute revolution is still a handful of strokes.
+        func polyline(_ values: (Int) -> Float, hot: (Float) -> Bool, color: Color, hotColor: Color, width: CGFloat) {
+            let ageSteps = head == nil ? 1 : 5
+            var paths = [[Path]](repeating: [Path(), Path()], count: ageSteps)
             var prev: CGPoint?
             for i in 0..<n {
                 if let head, i == head { prev = nil; continue }
@@ -103,25 +106,28 @@ struct RadarCanvas: View {
                 guard v.isFinite, v > Self.rings[0] - 20 else { prev = nil; continue }
                 let p = point(i, v)
                 if let q = prev {
-                    var seg = Path(); seg.move(to: q); seg.addLine(to: p)
-                    var col = color(i, v)
-                    if let head {
-                        // Older slots fade.
-                        let age = Double((head - i + n) % n) / Double(n)
-                        col = col.opacity(1 - 0.6 * age)
-                    }
-                    context.stroke(seg, with: .color(col), lineWidth: width)
+                    var step = 0
+                    if let head { step = min(ageSteps - 1, (head - i + n) % n * ageSteps / n) }
+                    let h = hot(v) ? 1 : 0
+                    paths[step][h].move(to: q)
+                    paths[step][h].addLine(to: p)
                 }
                 prev = p
             }
+            for step in 0..<ageSteps {
+                // Older slots fade.
+                let alpha = 1 - 0.6 * Double(step) / Double(max(1, ageSteps - 1))
+                context.stroke(paths[step][0], with: .color(color.opacity(alpha)), lineWidth: width)
+                context.stroke(paths[step][1], with: .color(hotColor.opacity(alpha)), lineWidth: width)
+            }
         }
         if showMomentary {
-            polyline({ value(momentary, $0) }, color: { _, _ in Color.white.opacity(0.35) }, width: 0.8)
+            polyline({ value(momentary, $0) }, hot: { _ in false }, color: Color.white.opacity(0.35), hotColor: .clear, width: 0.8)
         }
-        polyline({ value(peak, $0) }, color: { _, v in v >= -0.1 ? Theme.warning : Self.peakColor }, width: 1)
-        polyline({ value(shortTerm, $0) }, color: { _, _ in Self.loudnessColor }, width: 1.2)
+        polyline({ value(peak, $0) }, hot: { $0 >= -0.1 }, color: Self.peakColor, hotColor: Theme.warning, width: 1)
+        polyline({ value(shortTerm, $0) }, hot: { _ in false }, color: Self.loudnessColor, hotColor: .clear, width: 1.2)
         if showPLR {
-            polyline({ -plr($0) }, color: { _, _ in Self.plrColor }, width: 1)
+            polyline({ -plr($0) }, hot: { _ in false }, color: Self.plrColor, hotColor: .clear, width: 1)
         }
 
         // Realtime sweep.
@@ -132,15 +138,21 @@ struct RadarCanvas: View {
         }
 
         // Centre: integrated loudness.
-        let inner = Self.ringPositions[0] * R
+        let inner = Self.ringPositions[0] * R * 0.7
         context.fill(circle(inner), with: .color(Theme.panel))
-        if inner > 14 {
-            context.draw(Text(Format.dB(integrated)).font(.system(size: max(9, inner * 0.5), weight: .semibold, design: .monospaced))
+        if R > 50 {
+            context.draw(Text(Format.dB(integrated)).font(.system(size: max(9, inner * 0.55), weight: .semibold, design: .monospaced))
                             .foregroundStyle(Self.loudnessColor),
-                         at: CGPoint(x: c.x, y: c.y - 2))
-            context.draw(Text("LUFS I").font(.system(size: 7)).foregroundStyle(Theme.label),
-                         at: CGPoint(x: c.x, y: c.y + inner * 0.5))
+                         at: CGPoint(x: c.x, y: c.y))
+            if inner > 16 {
+                context.draw(Text("LUFS I").font(.system(size: 7)).foregroundStyle(Theme.label),
+                             at: CGPoint(x: c.x, y: c.y + inner * 0.6))
+            }
         }
+
+        let r60 = Self.position(Self.rings[0]) * R
+        context.draw(Text("\(Int(Self.rings[0]))").font(.system(size: 8, design: .monospaced)).foregroundStyle(Theme.label),
+                     at: CGPoint(x: c.x, y: c.y - r60), anchor: .center)
 
         // Legend
         let legend = Text("━ ").foregroundStyle(Self.peakColor) + Text("ピーク  ").foregroundStyle(Theme.label)

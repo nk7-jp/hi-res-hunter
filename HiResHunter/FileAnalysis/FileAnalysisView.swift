@@ -74,8 +74,9 @@ struct FileAnalysisView: View {
 struct FileReportView: View {
     let report: FileReport
     let onOpen: () -> Void
-    /// Below this height the cards would overlap, so the report scrolls instead.
-    private let minimumHeight: CGFloat = 720
+    @Environment(\.explainMode) private var explain
+    /// Below this height the cards would overlap; explanations need more room.
+    private var minimumHeight: CGFloat { explain ? 980 : 720 }
 
     var body: some View {
         GeometryReader { geo in
@@ -111,16 +112,14 @@ struct FileReportView: View {
                                           peak: report.peakHistory, integrated: report.loudness.integrated)
                 }
                 .frame(width: 170)
-                                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
+                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
                     .frame(width: 210)
                 BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
-                    RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
-                                momentary: report.momentaryHistory, head: nil,
-                                slotSeconds: report.historyInterval, integrated: report.loudness.integrated)
+                    FileRadar(report: report)
                 }
                 .frame(width: 250)
             }
-            .frame(height: 250)
+            .frame(height: explain ? 360 : 250)
             BlockPanel(title: "波形") { WaveformOverview(report: report) }
                 .frame(height: 90)
         }
@@ -464,5 +463,23 @@ struct FileLinkedSpectrumView: View {
 
     static func frequency(_ f: Double) -> String {
         f >= 1000 ? String(format: "%.2f kHz", f / 1000) : String(format: "%.0f Hz", f)
+    }
+}
+
+/// The file's radar, with the same line toggles as the realtime block.
+struct FileRadar: View {
+    let report: FileReport
+    @AppStorage("radarShowPLR") private var showPLR = true
+    @AppStorage("radarShowMomentary") private var showMomentary = false
+
+    var body: some View {
+        RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
+                    momentary: report.momentaryHistory, head: nil,
+                    slotSeconds: report.historyInterval, integrated: report.loudness.integrated,
+                    showPLR: showPLR, showMomentary: showMomentary)
+            .contextMenu {
+                Toggle("PLR の線", isOn: $showPLR)
+                Toggle("モーメンタリの線", isOn: $showMomentary)
+            }
     }
 }
