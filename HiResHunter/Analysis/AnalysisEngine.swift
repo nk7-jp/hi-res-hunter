@@ -143,7 +143,7 @@ final class AnalysisEngine {
             bitsPerPixel: 32,
             bytesPerRow: buffer.width * 4,
             space: Self.colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider,
             decode: nil,
             shouldInterpolate: false,
