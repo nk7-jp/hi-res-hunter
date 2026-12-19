@@ -110,12 +110,13 @@ final class TruePeakDetector {
         extended.removeAll(keepingCapacity: true)
         extended.append(contentsOf: history)
         extended.append(contentsOf: samples)
+        extended.append(0) // vDSP.convolve returns count - kernel.count outputs; pad to get one per input sample
         var peak: Float = 0
         for kernel in Self.kernels {
             let out = vDSP.convolve(extended, withKernel: kernel)
             peak = max(peak, vDSP.maximumMagnitude(out))
         }
-        history = Array(extended.suffix(Self.tapsPerPhase - 1))
+        history = Array(extended.dropLast().suffix(Self.tapsPerPhase - 1))
         return peak
     }
 }
