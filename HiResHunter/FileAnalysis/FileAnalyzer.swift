@@ -33,6 +33,9 @@ struct FileReport {
 
     var momentaryHistory: [Float] = []  // LUFS, evenly spaced over the file (≤ 3600 points)
     var shortTermHistory: [Float] = []
+    var peakHistory: [Float] = []       // dBFS sample peak over the same windows as momentaryHistory
+    /// Seconds between two history points.
+    var historyInterval: Double = 0.1
 
     // Stereo
     var correlation: Float = 0
@@ -110,6 +113,10 @@ final class FileAnalyzer {
         let drBlock = Int(rate * 3)
         var drSumL = 0.0, drSumR = 0.0, drPeakL: Float = 0, drPeakR: Float = 0, drCount = 0
         var drRmsL: [Double] = [], drRmsR: [Double] = []
+        // Sample peak per 100 ms block, for the radar.
+        let peakBlockLength = max(1, Int(rate / 10))
+        var blockPeak: Float = 0, blockCount = 0
+        var blockPeaks: [Float] = []
         var drPeaksL: [Float] = [], drPeaksR: [Float] = []
 
         // Stereo
@@ -142,6 +149,12 @@ final class FileAnalyzer {
                 let l = left[i], r = right[i]
                 let al = abs(l), ar = abs(r)
                 peak = max(peak, max(al, ar))
+                blockPeak = max(blockPeak, max(al, ar))
+                blockCount += 1
+                if blockCount == peakBlockLength {
+                    blockPeaks.append(blockPeak)
+                    blockPeak = 0; blockCount = 0
+                }
                 sumSq += Double(l * l + r * r)
 
                 // Clipping: three or more consecutive samples at full scale.
@@ -255,6 +268,15 @@ final class FileAnalyzer {
         let stride = max(1, mh.count / 3600)
         report.momentaryHistory = Swift.stride(from: 0, to: mh.count, by: stride).map { mh[$0] }
         report.shortTermHistory = Swift.stride(from: 0, to: sh.count, by: stride).map { sh[$0] }
+        // Momentary point k covers the 400 ms ending at block k + 3; use the same window for the peak,
+        // and the loudest one when several points are merged.
+        if blockCount > 0 { blockPeaks.append(blockPeak) }
+        report.peakHistory = Swift.stride(from: 0, to: mh.count, by: stride).map { start in
+            let lo = min(start, blockPeaks.count), hi = min(blockPeaks.count, start + stride + 3)
+            let p = blockPeaks[lo..<hi].max() ?? 0
+            return p > 0 ? 20 * log10(p) : -.infinity
+        }
+        report.historyInterval = 0.1 * Double(stride)
 
         // Stereo
         let denom = sqrt(sLL * sRR)

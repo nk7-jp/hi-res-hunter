@@ -110,8 +110,9 @@ struct FileReportView: View {
                 BlockPanel(title: "ステレオ", explanation: Explain.block(.stereo)) { stereoCard }
                     .frame(width: 200)
                 BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
-                    RadarCanvas(momentary: report.momentaryHistory, shortTerm: report.shortTermHistory,
-                                head: nil, integrated: report.loudness.integrated)
+                    RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
+                                momentary: report.momentaryHistory, head: nil,
+                                slotSeconds: report.historyInterval, integrated: report.loudness.integrated)
                 }
                 .frame(width: 250)
             }

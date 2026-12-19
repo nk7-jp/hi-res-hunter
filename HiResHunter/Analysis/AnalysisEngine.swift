@@ -41,6 +41,7 @@ struct AnalysisSnapshot {
     var revolution = 180 { didSet { reset() } }
     var momentary: [Float] = []    // LUFS per slot, -inf when not yet written
     var shortTerm: [Float] = []
+    var peak: [Float] = []         // dBFS true peak per slot
     var head = 0                   // next slot to write
     var integrated: Double = -.infinity
 
@@ -49,16 +50,18 @@ struct AnalysisSnapshot {
     func reset() {
         momentary = [Float](repeating: -.infinity, count: slots)
         shortTerm = [Float](repeating: -.infinity, count: slots)
+        peak = [Float](repeating: -.infinity, count: slots)
         head = 0
     }
 
     init() { reset() }
 
-    func push(momentary m: Double, shortTerm st: Double, steps: Int) {
+    func push(momentary m: Double, shortTerm st: Double, peak p: Float, steps: Int) {
         guard momentary.count == slots else { reset(); return }
         for _ in 0..<max(1, steps) {
             momentary[head] = Float(m)
             shortTerm[head] = Float(st)
+            peak[head] = p
             head = (head + 1) % slots
         }
     }
@@ -117,6 +120,8 @@ final class AnalysisEngine {
     @ObservationIgnored private var bufL: [Float] = []
     @ObservationIgnored private var bufR: [Float] = []
     @ObservationIgnored private var tickCount = 0
+    /// Highest true peak since the last radar slot (linear). Touched only on `queue`.
+    @ObservationIgnored private var radarPeak: Float = 0
     /// Color space of the spectrogram image. Matching the display's own space lets
     /// Core Animation show it without a per-frame color conversion. Touched only on `queue`.
     @ObservationIgnored private var imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -260,6 +265,7 @@ final class AnalysisEngine {
         guard !bufL.isEmpty else { return }
 
         levels.process(left: bufL, right: bufR)
+        radarPeak = max(radarPeak, levels.left.truePeak, levels.right.truePeak)
         loudness.process(left: bufL, right: bufR)
         stereo.process(left: bufL, right: bufR)
         spectrum.push(left: bufL, right: bufR)
@@ -291,6 +297,8 @@ final class AnalysisEngine {
         let gain = stereo.scopeGain
         let waveL = Array(bufL.suffix(2048)), waveR = Array(bufR.suffix(2048))
         let left = levels.left, right = levels.right
+        let slotPeak = radarPeak > 0 ? 20 * log10(radarPeak) : -Float.infinity
+        if publishNumbers { radarPeak = 0 }
         let loud = loudness.values
         let stereoValues = stereo.values
 
@@ -313,7 +321,7 @@ final class AnalysisEngine {
                 meterModel.right = right
                 meterModel.loudness = loud
                 // Numbers are published every ~100 ms: one radar slot each.
-                radarModel.push(momentary: loud.momentary, shortTerm: loud.shortTerm, steps: 1)
+                radarModel.push(momentary: loud.momentary, shortTerm: loud.shortTerm, peak: slotPeak, steps: 1)
                 radarModel.integrated = loud.integrated
                 stereoModel.values = stereoValues
             }
