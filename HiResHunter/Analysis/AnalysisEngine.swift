@@ -122,6 +122,15 @@ final class AnalysisEngine {
     @ObservationIgnored private var imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
     @ObservationIgnored private var rateListener: (AudioObjectID, AudioObjectPropertyListenerBlock)?
+    /// How many views show each image. Building an image nobody shows costs a few % of CPU.
+    @ObservationIgnored private let viewers = ViewerCount()
+
+    enum ImageKind { case spectrogram, waterfall }
+
+    /// Called by the views that show an image, on appear (+1) and disappear (-1).
+    func setViewing(_ image: ImageKind, _ delta: Int) {
+        viewers.add(image, delta)
+    }
 
     init() {
         listenForOutputDeviceChanges()
@@ -276,8 +285,8 @@ final class AnalysisEngine {
         let rate = spectrum.sampleRate
         let fftSize = spectrum.size
         let peak = peakHold
-        let image = publishGraphs ? makeImage(spectrogram) : nil
-        let waterfallImage = publishGraphs ? makeImage(waterfall) : nil
+        let image = publishGraphs && viewers.isViewed(.spectrogram) ? makeImage(spectrogram) : nil
+        let waterfallImage = publishGraphs && viewers.isViewed(.waterfall) ? makeImage(waterfall) : nil
         let points = stereo.points
         let gain = stereo.scopeGain
         let waveL = Array(bufL.suffix(2048)), waveR = Array(bufR.suffix(2048))
@@ -291,8 +300,8 @@ final class AnalysisEngine {
                 spectrumModel.peak = peak
                 if spectrumModel.sampleRate != rate { spectrumModel.sampleRate = rate }
                 if spectrumModel.fftSize != fftSize { spectrumModel.fftSize = fftSize }
-                spectrogramModel.image = image
-                spectrogramModel.waterfall = waterfallImage
+                if let image { spectrogramModel.image = image }
+                if let waterfallImage { spectrogramModel.waterfall = waterfallImage }
                 if spectrogramModel.sampleRate != rate { spectrogramModel.sampleRate = rate }
                 stereoModel.points = points
                 stereoModel.gain = gain
@@ -327,5 +336,19 @@ final class AnalysisEngine {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+}
+
+/// Thread-safe count of the views showing each image.
+final class ViewerCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [AnalysisEngine.ImageKind: Int] = [:]
+
+    func add(_ image: AnalysisEngine.ImageKind, _ delta: Int) {
+        lock.withLock { counts[image, default: 0] = max(0, counts[image, default: 0] + delta) }
+    }
+
+    func isViewed(_ image: AnalysisEngine.ImageKind) -> Bool {
+        lock.withLock { counts[image, default: 0] > 0 }
     }
 }
