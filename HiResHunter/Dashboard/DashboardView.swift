@@ -52,8 +52,9 @@ private struct BlockFrame: View {
     let cell: CGSize
     let gap: CGFloat
     @Environment(LayoutStore.self) private var store
-    @State private var dragOffset: CGSize = .zero
-    @State private var resizeDelta: CGSize = .zero
+    // GestureState resets itself when a drag ends or is cancelled.
+    @GestureState private var dragOffset: CGSize = .zero
+    @GestureState private var resizeDelta: CGSize = .zero
 
     var body: some View {
         let frame = rect
@@ -117,27 +118,27 @@ private struct BlockFrame: View {
         }
     }
 
+    // Both gestures measure in global space: the block itself moves during the drag,
+    // so a translation in its local space would feed back into itself.
     private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { dragOffset = $0.translation }
+        DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($dragOffset) { value, offset, _ in offset = value.translation }
             .onEnded { value in
                 var b = block
                 b.x += Int((value.translation.width / cell.width).rounded())
                 b.y += Int((value.translation.height / cell.height).rounded())
-                dragOffset = .zero
                 store.update(b)
                 store.bringToFront(b.id)
             }
     }
 
     private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 1)
-            .onChanged { resizeDelta = $0.translation }
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .updating($resizeDelta) { value, delta, _ in delta = value.translation }
             .onEnded { value in
                 var b = block
                 b.w += Int((value.translation.width / cell.width).rounded())
                 b.h += Int((value.translation.height / cell.height).rounded())
-                resizeDelta = .zero
                 store.update(b)
             }
     }

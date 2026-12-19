@@ -10,6 +10,7 @@ final class MiniPanelController {
     var opacity: Double = 0.92 { didSet { panel?.alphaValue = opacity } }
 
     @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private var resizeObserver: NSObjectProtocol?
     @ObservationIgnored private var dragStartMouse: NSPoint?
     @ObservationIgnored private var dragStartOrigin: NSPoint?
     @ObservationIgnored private let originKey = "jp.nk7.HiResHunter.miniPanel.origin"
@@ -42,7 +43,14 @@ final class MiniPanelController {
             panel.isReleasedWhenClosed = false
             panel.alphaValue = opacity
             self.panel = panel
+            // Size the panel to its content first; positions are computed from its frame.
+            hosting.view.layoutSubtreeIfNeeded()
+            panel.setContentSize(hosting.view.fittingSize)
             restorePosition()
+            // Choosing more blocks makes the panel grow, so keep it on screen afterwards.
+            resizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: panel, queue: .main
+            ) { [weak self] _ in self?.keepOnScreen() }
         }
         panel?.orderFrontRegardless()
         isVisible = true
@@ -95,6 +103,14 @@ final class MiniPanelController {
         f.origin.x = min(max(f.origin.x, area.minX), area.maxX - f.width)
         f.origin.y = min(max(f.origin.y, area.minY), area.maxY - f.height)
         panel.setFrame(f, display: true, animate: true)
+    }
+
+    private func keepOnScreen() {
+        guard let panel, dragStartMouse == nil, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let f = panel.frame
+        let origin = NSPoint(x: max(area.minX, min(f.minX, area.maxX - f.width)),
+                             y: max(area.minY, min(f.minY, area.maxY - f.height)))
+        if origin != f.origin { panel.setFrameOrigin(origin) }
     }
 
     private func savePosition() {

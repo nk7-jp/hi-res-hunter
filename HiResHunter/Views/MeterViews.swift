@@ -215,7 +215,7 @@ struct StereoView: View {
                 Spacer()
             }
             .font(.system(size: 11, design: .monospaced))
-            .frame(minWidth: 150)
+            .frame(width: 150) // the goniometer takes whatever is left
         }
     }
 

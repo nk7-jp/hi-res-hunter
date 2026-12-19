@@ -32,8 +32,8 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
     /// Smallest size on the dashboard grid, in cells.
     var minSize: (w: Int, h: Int) {
         switch self {
-        case .level: (2, 2)
-        case .loudness: (3, 3)
+        case .level: (3, 2)
+        case .loudness: (4, 4)
         case .stereo: (3, 3)
         default: (2, 2)
         }

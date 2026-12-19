@@ -29,10 +29,12 @@ struct BlockPanel<Content: View>: View {
                 trailing
             }
             content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Zero minimums keep the panel at its own size even if the content is wider.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
         .padding(10)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
