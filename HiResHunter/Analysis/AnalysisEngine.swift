@@ -1,13 +1,14 @@
 import AppKit
+import CoreAudio
 import CoreGraphics
 import Foundation
 import Observation
 
-/// Everything the UI draws for one frame.
+/// Values a block view draws. Block wrappers fill only the fields their view reads.
 struct AnalysisSnapshot {
     var sampleRate: Double = 48_000
-    var spectrum: [Float] = []          // dBFS per FFT bin
-    var spectrumPeak: [Float] = []      // peak-hold, dBFS per bin
+    var spectrum: [Float] = []
+    var spectrumPeak: [Float] = []
     var fftSize: Int = 8192
     var spectrogram: CGImage?
     var left = LevelMeter.Channel()
@@ -18,8 +19,39 @@ struct AnalysisSnapshot {
     var vectorscopeGain: Float = 1
 }
 
+/// Per-block models. Each block view reads only its own model, so SwiftUI redraws
+/// a block only when that block's data changes, at that block's own rate.
+@Observable final class SpectrumModel {
+    var spectrum: [Float] = []       // dBFS per FFT bin
+    var peak: [Float] = []           // peak-hold, dBFS per bin
+    var sampleRate: Double = 48_000
+    var fftSize = 8192
+}
+
+@Observable final class SpectrogramModel {
+    var image: CGImage?
+    var sampleRate: Double = 48_000
+}
+
+@Observable final class MeterModel {
+    var left = LevelMeter.Channel()
+    var right = LevelMeter.Channel()
+    var loudness = LoudnessMeter.Values()
+}
+
+@Observable final class StereoModel {
+    var values = StereoAnalyzer.Values()
+    var points: [SIMD2<Float>] = []
+    var gain: Float = 1
+}
+
+@Observable final class WaveformModel {
+    var left: [Float] = []
+    var right: [Float] = []
+}
+
 /// Runs the system-audio tap and all realtime analysis off the main thread,
-/// then publishes a snapshot to the UI about 60 times a second.
+/// then publishes to the per-block models: graphs at ~30 fps, numbers at ~10 fps.
 @Observable
 final class AnalysisEngine {
     enum State: Equatable {
@@ -29,7 +61,13 @@ final class AnalysisEngine {
     }
 
     private(set) var state: State = .stopped
-    private(set) var snapshot = AnalysisSnapshot()
+    private(set) var sampleRate: Double = 48_000
+
+    let spectrumModel = SpectrumModel()
+    let spectrogramModel = SpectrogramModel()
+    let meterModel = MeterModel()
+    let stereoModel = StereoModel()
+    let waveformModel = WaveformModel()
 
     @ObservationIgnored private let tap = SystemAudioTap()
     @ObservationIgnored private let fifo = StereoFIFO()
@@ -50,12 +88,61 @@ final class AnalysisEngine {
     /// Core Animation show it without a per-frame color conversion. Touched only on `queue`.
     @ObservationIgnored private var imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
+    @ObservationIgnored private var rateListener: (AudioObjectID, AudioObjectPropertyListenerBlock)?
 
     init() {
+        listenForOutputDeviceChanges()
         updateColorSpace()
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.updateColorSpace() }
+    }
+
+    /// The tap is tied to the output device that was current when it started, so
+    /// restart capture when the user switches output (e.g. AirPods ↔ built-in speakers).
+    private func listenForOutputDeviceChanges() {
+        for selector in [kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+                self?.restartIfRunning()
+            }
+        }
+    }
+
+    /// Restart when the current output device changes its sample rate (Audio MIDI Setup,
+    /// or a player that switches rates).
+    private func watchSampleRate(of device: AudioObjectID) {
+        unwatchSampleRate()
+        guard device != kAudioObjectUnknown else { return }
+        var address = Self.nominalRateAddress
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.restartIfRunning() }
+        if AudioObjectAddPropertyListenerBlock(device, &address, .main, block) == noErr {
+            rateListener = (device, block)
+        }
+    }
+
+    private func unwatchSampleRate() {
+        guard let listener = rateListener else { return }
+        var address = Self.nominalRateAddress
+        AudioObjectRemovePropertyListenerBlock(listener.0, &address, .main, listener.1)
+        rateListener = nil
+    }
+
+    private static let nominalRateAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
+    private func restartIfRunning() {
+        guard state == .running else { return }
+        stop()
+        // Give Core Audio a moment to settle on the new device.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.start() }
     }
 
     /// Call on the main thread, e.g. when the window moves to another screen.
@@ -75,8 +162,11 @@ final class AnalysisEngine {
             return
         }
         let rate = tap.sampleRate
+        watchSampleRate(of: tap.outputDeviceID)
+        // Keep roughly 6 Hz resolution at any rate: 8192 @ 48k, 16384 @ 96k, 32768 @ 192k.
+        let fftSize = rate > 100_000 ? 32768 : rate > 50_000 ? 16384 : 8192
         queue.sync {
-            spectrum = SpectrumAnalyzer(size: 8192, sampleRate: rate)
+            spectrum = SpectrumAnalyzer(size: fftSize, sampleRate: rate)
             levels = LevelMeter(sampleRate: rate)
             loudness = LoudnessMeter(sampleRate: rate)
             stereo = StereoAnalyzer(sampleRate: rate)
@@ -89,10 +179,12 @@ final class AnalysisEngine {
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         self.timer = timer
+        sampleRate = rate
         state = .running
     }
 
     func stop() {
+        unwatchSampleRate()
         timer?.cancel()
         timer = nil
         tap.stop()
@@ -130,24 +222,44 @@ final class AnalysisEngine {
         }
         spectrogram.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
 
-        // Analysis runs every ~16 ms; the UI is refreshed at half that rate (~30 fps).
+        // Analysis runs every ~16 ms. Graphs refresh every 2nd tick (~30 fps),
+        // numeric readouts every 6th tick (~10 fps).
         tickCount += 1
-        guard tickCount % 2 == 0 else { return }
+        let publishGraphs = tickCount % 2 == 0
+        let publishNumbers = tickCount % 6 == 0
+        guard publishGraphs || publishNumbers else { return }
 
-        var snap = AnalysisSnapshot()
-        snap.sampleRate = spectrum.sampleRate
-        snap.fftSize = spectrum.size
-        snap.spectrum = mags
-        snap.spectrumPeak = peakHold
-        snap.spectrogram = makeImage(spectrogram)
-        snap.left = levels.left
-        snap.right = levels.right
-        snap.loudness = loudness.values
-        snap.stereo = stereo.values
-        snap.vectorscope = stereo.points
-        snap.vectorscopeGain = stereo.scopeGain
+        let rate = spectrum.sampleRate
+        let fftSize = spectrum.size
+        let peak = peakHold
+        let image = publishGraphs ? makeImage(spectrogram) : nil
+        let points = stereo.points
+        let gain = stereo.scopeGain
+        let waveL = Array(bufL.suffix(2048)), waveR = Array(bufR.suffix(2048))
+        let left = levels.left, right = levels.right
+        let loud = loudness.values
+        let stereoValues = stereo.values
 
-        DispatchQueue.main.async { [weak self] in self?.snapshot = snap }
+        DispatchQueue.main.async { [self] in
+            if publishGraphs {
+                spectrumModel.spectrum = mags
+                spectrumModel.peak = peak
+                if spectrumModel.sampleRate != rate { spectrumModel.sampleRate = rate }
+                if spectrumModel.fftSize != fftSize { spectrumModel.fftSize = fftSize }
+                spectrogramModel.image = image
+                if spectrogramModel.sampleRate != rate { spectrogramModel.sampleRate = rate }
+                stereoModel.points = points
+                stereoModel.gain = gain
+                waveformModel.left = waveL
+                waveformModel.right = waveR
+            }
+            if publishNumbers {
+                meterModel.left = left
+                meterModel.right = right
+                meterModel.loudness = loud
+                stereoModel.values = stereoValues
+            }
+        }
     }
 
     private func makeImage(_ buffer: SpectrogramBuffer) -> CGImage? {

@@ -25,6 +25,8 @@ final class SystemAudioTap {
 
     private(set) var sampleRate: Double = 48_000
     private(set) var isRunning = false
+    /// The output device the tap follows.
+    private(set) var outputDeviceID = AudioObjectID(kAudioObjectUnknown)
 
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -38,8 +40,12 @@ final class SystemAudioTap {
     func start(handler: @escaping SampleHandler) throws {
         guard !isRunning else { return }
 
-        // 1. A global stereo tap of every process except none, left audible (unmuted).
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        // 1. A tap of everything playing to the default output device, left audible (unmuted).
+        //    A device-specific tap runs at the device's own rate (e.g. 96 kHz); the global
+        //    stereo tap was always delivered at 48 kHz.
+        let (outputID, outputUID) = try Self.defaultOutputDevice()
+        outputDeviceID = outputID
+        let description = CATapDescription(excludingProcesses: [], deviceUID: outputUID, stream: 0)
         description.uuid = UUID()
         description.muteBehavior = .unmuted
         description.isPrivate = true
@@ -69,7 +75,6 @@ final class SystemAudioTap {
             let channels = Int(asbd.mChannelsPerFrame)
 
             // 3. A private aggregate device that carries the tap.
-            let outputUID = try Self.defaultOutputDeviceUID()
             let aggregateDescription: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Hi-Res Hunter Tap",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -116,6 +121,7 @@ final class SystemAudioTap {
         ioProcID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
         tapID = AudioObjectID(kAudioObjectUnknown)
+        outputDeviceID = AudioObjectID(kAudioObjectUnknown)
         isRunning = false
     }
 
@@ -161,11 +167,11 @@ final class SystemAudioTap {
         guard status == noErr else { throw TapError.coreAudio(step, status) }
     }
 
-    private static func defaultOutputDeviceUID() throws -> String {
+    private static func defaultOutputDevice() throws -> (AudioObjectID, String) {
         var deviceID = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultSystemOutputDevice,
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
@@ -177,6 +183,6 @@ final class SystemAudioTap {
         address.mSelector = kAudioDevicePropertyDeviceUID
         status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &uid)
         guard status == noErr, let uid else { throw TapError.coreAudio("出力デバイス UID の取得", status) }
-        return uid.takeRetainedValue() as String
+        return (deviceID, uid.takeRetainedValue() as String)
     }
 }
