@@ -104,8 +104,17 @@ final class LoudnessMeter {
     /// aligned so index i is the same moment in both.
     func histories() -> (momentary: [Float], shortTerm: [Float]) {
         let m = momentaryPowers.map { Float(Self.lufs($0)) }
+        // Before 3 s have passed, use the loudness of what there is so far (the mean of the
+        // momentary blocks), so the line starts at the beginning like MusicScope's.
         let pad = max(0, m.count - shortTermPowers.count)
-        let st = [Float](repeating: -.infinity, count: pad) + shortTermPowers.map { Float(Self.lufs($0)) }
+        var early: [Float] = []
+        var sum = 0.0
+        for i in 0..<min(pad, momentaryPowers.count) {
+            sum += momentaryPowers[i]
+            early.append(Float(Self.lufs(sum / Double(i + 1))))
+        }
+        early += [Float](repeating: -.infinity, count: pad - early.count)
+        let st = early + shortTermPowers.map { Float(Self.lufs($0)) }
         return (m, st)
     }
 

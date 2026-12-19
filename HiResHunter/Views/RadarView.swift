@@ -3,8 +3,8 @@ import SwiftUI
 /// Loudness history drawn around a circle, after MusicScope's History view.
 ///
 /// Time runs clockwise from 12 o'clock. Three lines share one dB scale: the peak level (green,
-/// red where it reaches full scale), the short-term loudness (orange) and the PLR, drawn at
-/// minus its value so that it sits between the rings like the other two.
+/// red where it reaches full scale), the short-term loudness (orange) and the PLR (peak minus
+/// momentary loudness), drawn at minus its value so that it sits between the rings like the other two.
 struct RadarCanvas: View {
     let peak: [Float]          // dBFS per slot
     let shortTerm: [Float]     // LUFS per slot
@@ -66,8 +66,9 @@ struct RadarCanvas: View {
 
     private func value(_ a: [Float], _ i: Int) -> Float { i < a.count ? a[i] : -.infinity }
 
+    /// Peak minus momentary loudness, as MusicScope draws it: it follows a sudden level change at once.
     private func plr(_ i: Int) -> Float {
-        let p = value(peak, i), s = value(shortTerm, i)
+        let p = value(peak, i), s = value(momentary, i)
         guard p.isFinite, s.isFinite, s > -70 else { return -.infinity }
         return p - s
     }

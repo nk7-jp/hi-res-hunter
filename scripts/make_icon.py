@@ -10,7 +10,9 @@ for y in range(S):
     t=y/S
     c=(int(14+10*t),int(18+14*t),int(28+22*t),255)
     d.line([(0,y),(S,y)],fill=c)
-mask=Image.new('L',(S,S),0); ImageDraw.Draw(mask).rounded_rectangle([m,m,S-m,S-m],r,fill=255)
+# Full-bleed square: macOS applies its own rounded mask, and a transparent margin makes it
+# put the art on a grey plate.
+mask=Image.new('L',(S,S),255)
 img.paste(bg,(0,0),mask)
 d=ImageDraw.Draw(img)
 # spectrum bars
@@ -36,8 +38,8 @@ ex,ey=sx+S*0.13,sy+S*0.13
 d.line([(sx,sy),(ex,ey)],fill=(235,255,250,255),width=78)
 d.ellipse([ex-39,ey-39,ex+39,ey+39],fill=(235,255,250,255))
 img=Image.composite(img,Image.new('RGBA',(S,S),(0,0,0,0)),mask)
-big=img.resize((1024,1024),Image.LANCZOS)
-out='/home/user/hi-res-hunter/HiResHunter/Assets.xcassets/AppIcon.appiconset/'
+big=img.crop((m,m,S-m,S-m)).resize((1024,1024),Image.LANCZOS).convert('RGB')
+out='HiResHunter/Assets.xcassets/AppIcon.appiconset/'
 os.makedirs(out,exist_ok=True)
 images=[]
 for pt in [16,32,128,256,512]:
@@ -47,4 +49,4 @@ for pt in [16,32,128,256,512]:
         images.append({"idiom":"mac","scale":f"{sc}x","size":f"{pt}x{pt}","filename":fn})
 json.dump({"images":images,"info":{"author":"xcode","version":1}},open(out+'Contents.json','w'),indent=2)
 json.dump({"info":{"author":"xcode","version":1}},open(out+'../Contents.json','w'),indent=2)
-big.save('/tmp/icon/preview.png')
+big.save('/tmp/icon_preview.png')
