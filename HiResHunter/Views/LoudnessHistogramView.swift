@@ -93,7 +93,8 @@ struct LoudnessHistogramView: View {
                 }
 
                 // LRA bracket on the right.
-                if mode == .shortTerm, let (lo, hi) = loudnessRange {
+                if mode == .shortTerm, let range = loudnessRange {
+                    let (lo, hi) = range
                     let x = plot.maxX + 12
                     var b = Path()
                     b.move(to: CGPoint(x: x - 4, y: y(hi))); b.addLine(to: CGPoint(x: x + 4, y: y(hi)))
