@@ -13,6 +13,9 @@ final class StereoAnalyzer {
     private(set) var values = Values()
     /// Recent samples for the vectorscope: x = (R − L)/√2 (side), y = (L + R)/√2 (mid).
     private(set) var points: [SIMD2<Float>] = []
+    /// Auto gain for the vectorscope so quiet material still fills the display (1 … 32).
+    private(set) var scopeGain: Float = 1
+    private var scopeLevel: Float = 0
 
     private let windowLength: Int
     private let maxPoints = 2048
@@ -57,5 +60,11 @@ final class StereoAnalyzer {
             newPoints.append(SIMD2((right[i] - left[i]) * k, (left[i] + right[i]) * k))
         }
         points = newPoints
+
+        // Fast attack, slow release on the largest point radius.
+        var level: Float = 0
+        for p in newPoints { level = max(level, max(abs(p.x), abs(p.y))) }
+        scopeLevel = level > scopeLevel ? level : scopeLevel * 0.98 + level * 0.02
+        scopeGain = scopeLevel > 1e-4 ? min(32, max(1, 0.8 / scopeLevel)) : scopeGain
     }
 }

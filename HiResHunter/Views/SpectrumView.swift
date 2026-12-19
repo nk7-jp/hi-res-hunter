@@ -6,7 +6,7 @@ struct SpectrumView: View {
     var floorDB: Float = -120
 
     private var nyquist: Double { snapshot.sampleRate / 2 }
-    private let gridFrequencies: [Double] = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 16000, 20000, 22050, 24000, 32000, 44100, 48000, 96000]
+    private let gridFrequencies: [Double] = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000, 80000]
 
     var body: some View {
         Canvas { context, size in
@@ -32,18 +32,29 @@ struct SpectrumView: View {
         return height * CGFloat(1 - t)
     }
 
-    /// One point per horizontal pixel, taking the max of the bins that fall in it.
+    /// One point per horizontal pixel. Where a pixel spans several bins it takes their max;
+    /// at low frequencies, where several pixels share a bin, it interpolates between bins.
     private func path(_ mags: [Float], _ size: CGSize) -> Path {
         var p = Path()
         let binHz = snapshot.sampleRate / Double(snapshot.fftSize)
         let columns = max(1, Int(size.width))
-        var lastBin = 1
+        let last = mags.count - 1
+        func fractionalBin(_ x: Int) -> Double {
+            20 * pow(nyquist / 20, Double(x) / Double(columns)) / binHz
+        }
         for x in 0...columns {
-            let f = 20 * pow(nyquist / 20, Double(x) / Double(columns))
-            let bin = min(mags.count - 1, max(1, Int(f / binHz)))
-            var v = mags[bin]
-            if bin > lastBin { for b in lastBin...bin { v = max(v, mags[b]) } }
-            lastBin = bin + 1
+            let fb = min(Double(last), max(1, fractionalBin(x)))
+            let next = min(Double(last), fractionalBin(x + 1))
+            var v: Float
+            if next - fb > 1 {
+                let lo = Int(fb), hi = min(last, Int(next))
+                v = mags[lo]
+                for b in lo...hi { v = max(v, mags[b]) }
+            } else {
+                let lo = Int(fb), hi = min(last, lo + 1)
+                let t = Float(fb - Double(lo))
+                v = mags[lo] + (mags[hi] - mags[lo]) * t
+            }
             let point = CGPoint(x: CGFloat(x), y: y(v, size.height))
             if x == 0 { p.move(to: point) } else { p.addLine(to: point) }
         }
@@ -58,10 +69,14 @@ struct SpectrumView: View {
             context.draw(Text("\(db)").font(.system(size: 9)).foregroundStyle(Theme.label),
                          at: CGPoint(x: 2, y: yy + 2), anchor: .topLeading)
         }
+        var lastLabelX = -CGFloat.infinity
         for f in gridFrequencies where f <= nyquist {
             let xx = size.width * logPosition(f, max: nyquist)
             context.stroke(Path { $0.move(to: CGPoint(x: xx, y: 0)); $0.addLine(to: CGPoint(x: xx, y: size.height)) },
                            with: .color(Theme.grid))
+            // Skip labels that would collide with the previous one or run off the right edge.
+            guard xx - lastLabelX >= 36, size.width - xx >= 28 else { continue }
+            lastLabelX = xx
             context.draw(Text(Format.hz(f)).font(.system(size: 9)).foregroundStyle(Theme.label),
                          at: CGPoint(x: xx + 2, y: size.height - 2), anchor: .bottomLeading)
         }
@@ -83,7 +98,7 @@ struct SpectrogramView: View {
                     Color.black
                 }
                 let nyquist = snapshot.sampleRate / 2
-                ForEach([100.0, 1000, 5000, 10000, 16000, 20000, 40000], id: \.self) { f in
+                ForEach([100.0, 1000, 5000, 10000, 20000, 40000], id: \.self) { f in
                     if f < nyquist {
                         Text(Format.hz(f))
                             .font(.system(size: 9))

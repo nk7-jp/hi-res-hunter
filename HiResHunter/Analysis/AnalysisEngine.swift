@@ -14,6 +14,7 @@ struct AnalysisSnapshot {
     var loudness = LoudnessMeter.Values()
     var stereo = StereoAnalyzer.Values()
     var vectorscope: [SIMD2<Float>] = []
+    var vectorscopeGain: Float = 1
 }
 
 /// Runs the system-audio tap and all realtime analysis off the main thread,
@@ -120,6 +121,7 @@ final class AnalysisEngine {
         snap.loudness = loudness.values
         snap.stereo = stereo.values
         snap.vectorscope = stereo.points
+        snap.vectorscopeGain = stereo.scopeGain
 
         DispatchQueue.main.async { [weak self] in self?.snapshot = snap }
     }

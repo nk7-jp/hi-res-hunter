@@ -103,16 +103,21 @@ struct LoudnessView: View {
     var body: some View {
         let l = snapshot.loudness
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 big("M", l.momentary)
                 big("S", l.shortTerm)
                 big("I", l.integrated, highlight: true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("LRA").font(.system(size: 10)).foregroundStyle(Theme.label)
                     Text(String(format: "%.1f LU", l.range)).font(.system(size: 15, design: .monospaced)).foregroundStyle(Theme.value)
+                    .lineLimit(1).fixedSize()
                 }
                 Spacer()
-                Button("リセット", action: onReset).controlSize(.small)
+                Button(action: onReset) {
+                    Image(systemName: "arrow.counterclockwise")
+                }
+                .controlSize(.small)
+                .help("インテグレーテッド、最大値、クリップ数をリセット")
             }
             HStack(spacing: 16) {
                 small("Max M", l.maxMomentary)
@@ -146,9 +151,14 @@ struct LoudnessView: View {
     private func big(_ label: String, _ v: Double, highlight: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.system(size: 10)).foregroundStyle(Theme.label)
-            Text(Format.dB(v) + " LUFS")
-                .font(.system(size: highlight ? 22 : 15, weight: highlight ? .semibold : .regular, design: .monospaced))
-                .foregroundStyle(highlight ? Theme.accent : Theme.value)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(Format.dB(v))
+                    .font(.system(size: highlight ? 22 : 15, weight: highlight ? .semibold : .regular, design: .monospaced))
+                    .foregroundStyle(highlight ? Theme.accent : Theme.value)
+                Text("LUFS").font(.system(size: 9)).foregroundStyle(Theme.label)
+            }
+            .lineLimit(1)
+            .fixedSize()
         }
     }
 
@@ -186,11 +196,15 @@ struct StereoView: View {
 
                 var dots = Path()
                 for p in snapshot.vectorscope {
-                    let x = center.x + CGFloat(p.x) * r
-                    let y = center.y - CGFloat(p.y) * r
+                    let g = snapshot.vectorscopeGain
+                    let x = center.x + CGFloat(max(-1, min(1, p.x * g))) * r
+                    let y = center.y - CGFloat(max(-1, min(1, p.y * g))) * r
                     dots.addRect(CGRect(x: x, y: y, width: 1.2, height: 1.2))
                 }
                 context.fill(dots, with: .color(Theme.accent.opacity(0.55)))
+                let gainDB = 20 * log10(Double(snapshot.vectorscopeGain))
+                context.draw(Text(String(format: "AGC +%.0f dB", gainDB)).font(.system(size: 9)).foregroundStyle(Theme.label),
+                             at: CGPoint(x: 0, y: size.height), anchor: .bottomLeading)
             }
             .aspectRatio(1, contentMode: .fit)
 

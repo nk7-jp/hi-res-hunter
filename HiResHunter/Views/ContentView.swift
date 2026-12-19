@@ -19,16 +19,16 @@ struct ContentView: View {
                 BlockPanel(title: "Loudness (EBU R128)") {
                     LoudnessView(snapshot: snap) { engine.resetStatistics() }
                 }
-                .frame(width: 330)
+                .frame(width: 410)
                 BlockPanel(title: "Stereo") { StereoView(snapshot: snap) }
-                    .frame(width: 380)
+                    .frame(width: 360)
             }
             .frame(maxHeight: .infinity)
         }
         .padding(8)
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .frame(minWidth: 1100, minHeight: 640)
+        .frame(minWidth: 1200, minHeight: 640)
         .onAppear { engine.start() }
     }
 
