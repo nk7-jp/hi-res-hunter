@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Sample peak, RMS, true peak (4x oversampling, BS.1770 Annex 2 style) and clip count per channel.
@@ -18,7 +19,7 @@ final class LevelMeter {
     private var rmsBufL: [Float], rmsBufR: [Float]
     private var rmsIndex = 0
     private var rmsSumL: Double = 0, rmsSumR: Double = 0
-    private var tpL: TruePeakDetector, tpR: TruePeakDetector
+    private let tpL: TruePeakDetector, tpR: TruePeakDetector
 
     init(sampleRate: Double) {
         rmsLength = max(1, Int(sampleRate * 0.3))
@@ -36,7 +37,6 @@ final class LevelMeter {
     /// Processes one batch. `peak` and `truePeak` describe this batch only.
     func process(left l: [Float], right r: [Float]) {
         var peakL: Float = 0, peakR: Float = 0
-        var tpMaxL: Float = 0, tpMaxR: Float = 0
         for i in 0..<min(l.count, r.count) {
             let a = l[i], b = r[i]
             let absA = abs(a), absB = abs(b)
@@ -52,10 +52,9 @@ final class LevelMeter {
             rmsBufR[rmsIndex] = b
             rmsIndex += 1
             if rmsIndex == rmsLength { rmsIndex = 0 }
-
-            tpMaxL = max(tpMaxL, tpL.process(a))
-            tpMaxR = max(tpMaxR, tpR.process(b))
         }
+        let tpMaxL = tpL.process(l)
+        let tpMaxR = tpR.process(r)
         // Guard against drift from the running sum.
         if rmsIndex == 0 {
             rmsSumL = rmsBufL.reduce(0) { $0 + Double($1 * $1) }
@@ -74,12 +73,13 @@ final class LevelMeter {
     }
 }
 
-/// 4x polyphase interpolator (48 taps, Kaiser-windowed sinc) that returns the largest
-/// absolute inter-sample value for each input sample.
-struct TruePeakDetector {
+/// 4x polyphase interpolator (48 taps, Kaiser-windowed sinc). Returns the largest
+/// absolute inter-sample value in each batch. Each phase is one vDSP correlation, which
+/// gives the same set of phases as a convolution because the prototype filter is symmetric.
+final class TruePeakDetector {
     private static let phases = 4
     private static let tapsPerPhase = 12
-    private static let coefficients: [[Float]] = {
+    private static let kernels: [[Float]] = {
         let n = phases * tapsPerPhase
         let beta = 8.0
         func besselI0(_ x: Double) -> Double {
@@ -99,33 +99,23 @@ struct TruePeakDetector {
             let window = besselI0(beta * sqrt(max(0, 1 - r * r))) / besselI0(beta)
             h[i] = sinc * window
         }
-        var table = [[Float]](repeating: [Float](repeating: 0, count: tapsPerPhase), count: phases)
-        for p in 0..<phases {
-            for k in 0..<tapsPerPhase {
-                table[p][k] = Float(h[k * phases + p])
-            }
-        }
-        return table
+        return (0..<phases).map { p in (0..<tapsPerPhase).map { k in Float(h[k * phases + p]) } }
     }()
 
-    private var history = [Float](repeating: 0, count: tapsPerPhase)
-    private var index = 0
+    private var history = [Float](repeating: 0, count: tapsPerPhase - 1)
+    private var extended: [Float] = []
 
-    mutating func process(_ x: Float) -> Float {
-        history[index] = x
-        index = (index + 1) % Self.tapsPerPhase
+    func process(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        extended.removeAll(keepingCapacity: true)
+        extended.append(contentsOf: history)
+        extended.append(contentsOf: samples)
         var peak: Float = 0
-        for p in 0..<Self.phases {
-            let c = Self.coefficients[p]
-            var acc: Float = 0
-            var j = index
-            for k in stride(from: Self.tapsPerPhase - 1, through: 0, by: -1) {
-                acc += c[k] * history[j]
-                j += 1
-                if j == Self.tapsPerPhase { j = 0 }
-            }
-            peak = max(peak, abs(acc))
+        for kernel in Self.kernels {
+            let out = vDSP.convolve(extended, withKernel: kernel)
+            peak = max(peak, vDSP.maximumMagnitude(out))
         }
+        history = Array(extended.suffix(Self.tapsPerPhase - 1))
         return peak
     }
 }

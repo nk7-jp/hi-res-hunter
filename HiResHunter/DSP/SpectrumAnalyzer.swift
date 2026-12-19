@@ -76,9 +76,12 @@ final class SpectrogramBuffer {
     func add(column mags: [Float], sampleRate: Double, fftSize: Int) {
         let nyquist = sampleRate / 2
         // Shift left by one column.
-        for y in 0..<height {
-            let row = y * width
-            for x in 0..<(width - 1) { pixels[row + x] = pixels[row + x + 1] }
+        pixels.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            for y in 0..<height {
+                let row = base + y * width
+                memmove(row, row + 1, (width - 1) * MemoryLayout<UInt32>.stride)
+            }
         }
         let binHz = sampleRate / Double(fftSize)
         for y in 0..<height {
