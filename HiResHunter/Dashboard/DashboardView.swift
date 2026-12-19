@@ -58,7 +58,7 @@ private struct BlockFrame: View {
 
     var body: some View {
         let frame = rect
-        BlockPanel(title: block.kind.title) {
+        BlockPanel(title: block.kind.title, explanation: Explain.block(block.kind)) {
             BlockContent(kind: block.kind)
                 .allowsHitTesting(!store.isEditing)
         }

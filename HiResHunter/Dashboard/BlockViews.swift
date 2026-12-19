@@ -21,6 +21,15 @@ struct BlockContent: View {
             }
         case .stereo: StereoBlock(model: engine.stereoModel)
         case .oscilloscope: OscilloscopeView(model: engine.waveformModel)
+        case .spectrumWaterfall:
+            VStack(spacing: 4) {
+                SpectrumBlock(model: engine.spectrumModel)
+                    .frame(maxHeight: .infinity)
+                    .layoutPriority(1)
+                WaterfallBlock(model: engine.spectrogramModel)
+                    .frame(maxHeight: .infinity)
+            }
+        case .radar: RadarBlock(model: engine.radarModel)
         }
     }
 }
@@ -44,6 +53,13 @@ struct SpectrogramBlock: View {
         s.spectrogram = model.image
         s.sampleRate = model.sampleRate
         return SpectrogramView(snapshot: s)
+    }
+}
+
+struct WaterfallBlock: View {
+    let model: SpectrogramModel
+    var body: some View {
+        WaterfallView(image: model.waterfall, sampleRate: model.sampleRate)
     }
 }
 

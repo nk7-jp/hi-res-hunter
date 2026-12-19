@@ -79,7 +79,8 @@ struct FileReportView: View {
         VStack(spacing: 8) {
             header
             HStack(spacing: 8) {
-                BlockPanel(title: "Spectrogram（全体・リニア周波数）") {
+                BlockPanel(title: "Spectrogram（全体・リニア周波数）",
+                           explanation: "曲の最初から最後までの周波数の変化。横が時間、縦が周波数。点線が高域の境目。") {
                     FileSpectrogramView(report: report)
                 }
                 VStack(spacing: 8) {
@@ -90,11 +91,18 @@ struct FileReportView: View {
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
-                BlockPanel(title: "平均スペクトラム") { FileSpectrumView(report: report) }
-                BlockPanel(title: "ラウドネス・ダイナミクス") { levelsCard }
+                BlockPanel(title: "平均スペクトラム",
+                           explanation: "曲全体の平均（緑）と最大（黄）の周波数分布。点線が検出した高域の境目。") { FileSpectrumView(report: report) }
+                BlockPanel(title: "ラウドネス・ダイナミクス",
+                           explanation: "曲全体の音量と抑揚。数値にカーソルを合わせると意味が出る。") { levelsCard }
                     .frame(width: 300)
-                BlockPanel(title: "ステレオ") { stereoCard }
+                BlockPanel(title: "ステレオ", explanation: Explain.block(.stereo)) { stereoCard }
                     .frame(width: 200)
+                BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
+                    RadarCanvas(momentary: report.momentaryHistory, shortTerm: report.shortTermHistory,
+                                head: nil, integrated: report.loudness.integrated)
+                }
+                .frame(width: 250)
             }
             .frame(height: 250)
             BlockPanel(title: "波形") { WaveformOverview(report: report) }
@@ -153,7 +161,8 @@ struct FileReportView: View {
         case .lossy: "xmark.octagon.fill"
         case .unknown: "minus.circle"
         }
-        return BlockPanel(title: "ハイレゾ判定") {
+        return BlockPanel(title: "ハイレゾ判定",
+                          explanation: "高域がどこまで入っているかと、その切れ方から、圧縮音源や低いサンプルレートからの変換を見分ける。目安なので、最後は耳とスペクトログラムで判断する。") {
             VStack(alignment: .leading, spacing: 8) {
                 Label(v.title, systemImage: icon)
                     .font(.system(size: 15, weight: .semibold))
@@ -169,7 +178,7 @@ struct FileReportView: View {
     }
 
     private var bitsCard: some View {
-        BlockPanel(title: "有効ビット数") {
+        BlockPanel(title: "有効ビット数", explanation: Explain.metrics["有効ビット数"]) {
             VStack(alignment: .leading, spacing: 6) {
                 if let eff = report.effectiveBits {
                     HStack(alignment: .firstTextBaseline) {
@@ -225,6 +234,7 @@ struct FileReportView: View {
         }
         .font(.system(size: 11, design: .monospaced))
         .lineLimit(1)
+        .explained(label)
     }
 }
 

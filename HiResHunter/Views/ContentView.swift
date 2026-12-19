@@ -7,6 +7,8 @@ struct ContentView: View {
     @Environment(AnalysisEngine.self) private var engine
     @Environment(LayoutStore.self) private var store
     @Environment(MiniPanelController.self) private var miniPanel
+    @Environment(ViewSettings.self) private var settings
+    @AppStorage("jp.nk7.HiResHunter.explain") private var explain = false
     @AppStorage("jp.nk7.HiResHunter.mode") private var mode = Mode.realtime
     @State private var renaming = false
     @State private var newName = ""
@@ -20,10 +22,15 @@ struct ContentView: View {
             }
         }
         .padding(8)
+        .environment(\.explainMode, explain)
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .frame(minWidth: 1000, minHeight: 600)
-        .onAppear { engine.start() }
+        .onAppear {
+            engine.setFrequencyScale(settings.scale)
+            engine.start()
+        }
+        .onChange(of: settings.scale) { _, scale in engine.setFrequencyScale(scale) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
             engine.updateColorSpace(for: (note.object as? NSWindow)?.screen)
         }
@@ -54,10 +61,19 @@ struct ContentView: View {
             }
             Spacer()
 
-            if mode == .realtime { layoutControls }
+            if mode == .realtime {
+                scaleControls
+                layoutControls
+            }
+
+            Toggle(isOn: $explain) {
+                Label("説明", systemImage: "questionmark.circle")
+            }
+            .toggleStyle(.button)
+            .help("各ブロックと数値の意味を表示する。数値にカーソルを合わせても説明が出る")
 
             Button {
-                miniPanel.toggle(engine: engine, store: store)
+                miniPanel.toggle(engine: engine, store: store, settings: settings)
             } label: {
                 Label("常時表示", systemImage: miniPanel.isVisible ? "pip.fill" : "pip")
             }
@@ -69,6 +85,25 @@ struct ContentView: View {
             .keyboardShortcut(.space, modifiers: [])
         }
         .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var scaleControls: some View {
+        @Bindable var settings = settings
+        Picker("周波数軸", selection: $settings.scale) {
+            ForEach(FrequencyScale.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 110)
+        .help("周波数軸を対数かリニアにする。スペクトラムとスペクトログラムが連動する")
+        if settings.isZoomed {
+            Button {
+                settings.resetZoom()
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right.magnifyingglass")
+            }
+            .help("周波数の拡大を元に戻す（グラフをダブルクリックでも戻る）")
+        }
     }
 
     @ViewBuilder private var layoutControls: some View {

@@ -6,6 +6,7 @@ struct HiResHunterApp: App {
     @State private var store = LayoutStore()
     @State private var miniPanel = MiniPanelController()
     @State private var fileModel = FileAnalysisModel()
+    @State private var viewSettings = ViewSettings()
 
     var body: some Scene {
         WindowGroup("Hi-Res Hunter") {
@@ -14,13 +15,14 @@ struct HiResHunterApp: App {
                 .environment(store)
                 .environment(miniPanel)
                 .environment(fileModel)
+                .environment(viewSettings)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 760)
         .commands {
             CommandMenu("表示パネル") {
                 Button(miniPanel.isVisible ? "常時表示パネルを隠す" : "常時表示パネルを表示") {
-                    miniPanel.toggle(engine: engine, store: store)
+                    miniPanel.toggle(engine: engine, store: store, settings: viewSettings)
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
 

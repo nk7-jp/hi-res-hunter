@@ -29,8 +29,39 @@ struct AnalysisSnapshot {
 }
 
 @Observable final class SpectrogramModel {
-    var image: CGImage?
+    var image: CGImage?        // vertical: frequency on y
+    var waterfall: CGImage?    // horizontal: frequency on x, time flowing down
     var sampleRate: Double = 48_000
+}
+
+/// Loudness history for the radar: one value pair every 100 ms, wrapping around
+/// after one revolution.
+@Observable final class RadarModel {
+    static let revolutionSeconds = [60, 180, 300, 600]
+    var revolution = 180 { didSet { reset() } }
+    var momentary: [Float] = []    // LUFS per slot, -inf when not yet written
+    var shortTerm: [Float] = []
+    var head = 0                   // next slot to write
+    var integrated: Double = -.infinity
+
+    var slots: Int { revolution * 10 }
+
+    func reset() {
+        momentary = [Float](repeating: -.infinity, count: slots)
+        shortTerm = [Float](repeating: -.infinity, count: slots)
+        head = 0
+    }
+
+    init() { reset() }
+
+    func push(momentary m: Double, shortTerm st: Double, steps: Int) {
+        guard momentary.count == slots else { reset(); return }
+        for _ in 0..<max(1, steps) {
+            momentary[head] = Float(m)
+            shortTerm[head] = Float(st)
+            head = (head + 1) % slots
+        }
+    }
 }
 
 @Observable final class MeterModel {
@@ -65,6 +96,7 @@ final class AnalysisEngine {
 
     let spectrumModel = SpectrumModel()
     let spectrogramModel = SpectrogramModel()
+    let radarModel = RadarModel()
     let meterModel = MeterModel()
     let stereoModel = StereoModel()
     let waveformModel = WaveformModel()
@@ -77,6 +109,7 @@ final class AnalysisEngine {
     // Analysis state, touched only on `queue`.
     @ObservationIgnored private var spectrum: SpectrumAnalyzer?
     @ObservationIgnored private var spectrogram = SpectrogramBuffer()
+    @ObservationIgnored private var waterfall = SpectrogramBuffer(width: 512, height: 220, orientation: .horizontal)
     @ObservationIgnored private var levels: LevelMeter?
     @ObservationIgnored private var loudness: LoudnessMeter?
     @ObservationIgnored private var stereo: StereoAnalyzer?
@@ -171,6 +204,7 @@ final class AnalysisEngine {
             loudness = LoudnessMeter(sampleRate: rate)
             stereo = StereoAnalyzer(sampleRate: rate)
             spectrogram.clear()
+            waterfall.clear()
             peakHold = []
         }
 
@@ -198,6 +232,15 @@ final class AnalysisEngine {
             loudness?.reset()
             peakHold = []
         }
+        radarModel.reset()
+    }
+
+    /// Switches the frequency axis of both spectrogram images (their history is cleared).
+    func setFrequencyScale(_ scale: FrequencyScale) {
+        queue.async { [self] in
+            spectrogram.scale = scale
+            waterfall.scale = scale
+        }
     }
 
     // MARK: - Analysis queue
@@ -221,6 +264,7 @@ final class AnalysisEngine {
             }
         }
         spectrogram.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
+        waterfall.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
 
         // Analysis runs every ~16 ms. Graphs refresh every 2nd tick (~30 fps),
         // numeric readouts every 6th tick (~10 fps).
@@ -233,6 +277,7 @@ final class AnalysisEngine {
         let fftSize = spectrum.size
         let peak = peakHold
         let image = publishGraphs ? makeImage(spectrogram) : nil
+        let waterfallImage = publishGraphs ? makeImage(waterfall) : nil
         let points = stereo.points
         let gain = stereo.scopeGain
         let waveL = Array(bufL.suffix(2048)), waveR = Array(bufR.suffix(2048))
@@ -247,6 +292,7 @@ final class AnalysisEngine {
                 if spectrumModel.sampleRate != rate { spectrumModel.sampleRate = rate }
                 if spectrumModel.fftSize != fftSize { spectrumModel.fftSize = fftSize }
                 spectrogramModel.image = image
+                spectrogramModel.waterfall = waterfallImage
                 if spectrogramModel.sampleRate != rate { spectrogramModel.sampleRate = rate }
                 stereoModel.points = points
                 stereoModel.gain = gain
@@ -257,6 +303,9 @@ final class AnalysisEngine {
                 meterModel.left = left
                 meterModel.right = right
                 meterModel.loudness = loud
+                // Numbers are published every ~100 ms: one radar slot each.
+                radarModel.push(momentary: loud.momentary, shortTerm: loud.shortTerm, steps: 1)
+                radarModel.integrated = loud.integrated
                 stereoModel.values = stereoValues
             }
         }

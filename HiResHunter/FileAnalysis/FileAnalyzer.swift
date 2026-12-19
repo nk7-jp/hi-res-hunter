@@ -31,6 +31,9 @@ struct FileReport {
     // Loudness
     var loudness = LoudnessMeter.Values()
 
+    var momentaryHistory: [Float] = []  // LUFS, evenly spaced over the file (≤ 3600 points)
+    var shortTermHistory: [Float] = []
+
     // Stereo
     var correlation: Float = 0
     var sideToMidDB: Float = -.infinity
@@ -247,6 +250,10 @@ final class FileAnalyzer {
 
         // Loudness: force the final gated values.
         report.loudness = loudness.finalValues()
+        let (mh, sh) = loudness.histories()
+        let stride = max(1, mh.count / 3600)
+        report.momentaryHistory = Swift.stride(from: 0, to: mh.count, by: stride).map { mh[$0] }
+        report.shortTermHistory = Swift.stride(from: 0, to: sh.count, by: stride).map { sh[$0] }
 
         // Stereo
         let denom = sqrt(sLL * sRR)

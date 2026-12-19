@@ -15,8 +15,10 @@ enum Theme {
 /// A titled panel that every analysis block sits in.
 struct BlockPanel<Content: View>: View {
     let title: String
+    var explanation: String? = nil
     var trailing: AnyView? = nil
     @ViewBuilder var content: Content
+    @Environment(\.explainMode) private var explainMode
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -27,6 +29,15 @@ struct BlockPanel<Content: View>: View {
                     .foregroundStyle(Theme.label)
                 Spacer()
                 trailing
+            }
+            if explainMode, let explanation {
+                Text(explanation)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.value.opacity(0.85))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             content
                 // Zero minimums keep the panel at its own size even if the content is wider.

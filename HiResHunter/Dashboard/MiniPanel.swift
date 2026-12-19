@@ -15,15 +15,16 @@ final class MiniPanelController {
     @ObservationIgnored private var dragStartOrigin: NSPoint?
     @ObservationIgnored private let originKey = "jp.nk7.HiResHunter.miniPanel.origin"
 
-    func toggle(engine: AnalysisEngine, store: LayoutStore) {
-        isVisible ? hide() : show(engine: engine, store: store)
+    func toggle(engine: AnalysisEngine, store: LayoutStore, settings: ViewSettings) {
+        isVisible ? hide() : show(engine: engine, store: store, settings: settings)
     }
 
-    func show(engine: AnalysisEngine, store: LayoutStore) {
+    func show(engine: AnalysisEngine, store: LayoutStore, settings: ViewSettings) {
         if panel == nil {
             let root = MiniPanelView(controller: self)
                 .environment(engine)
                 .environment(store)
+                .environment(settings)
             let hosting = NSHostingController(rootView: root)
             hosting.sizingOptions = [.preferredContentSize]
 
@@ -157,6 +158,7 @@ struct MiniPanelView: View {
         .background(Theme.panel.opacity(0.96), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.08)))
         .preferredColorScheme(.dark)
+        .environment(\.interactiveFrequencyViews, false)
         .gesture(
             DragGesture(minimumDistance: 1)
                 .onChanged { _ in controller.dragChanged() }
@@ -184,6 +186,8 @@ struct MiniPanelView: View {
         case .loudness: 34
         case .spectrum, .spectrogram, .oscilloscope: 90
         case .stereo: 120
+        case .spectrumWaterfall: 160
+        case .radar: 200
         }
     }
 }
