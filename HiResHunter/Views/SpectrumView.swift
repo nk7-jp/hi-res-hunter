@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Log-frequency spectrum with peak hold.
@@ -120,13 +121,7 @@ struct SpectrogramView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                if let image = snapshot.spectrogram {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.none)
-                } else {
-                    Color.black
-                }
+                SpectrogramLayer(image: snapshot.spectrogram)
                 let nyquist = snapshot.sampleRate / 2
                 ForEach([100.0, 1000, 5000, 10000, 20000, 40000], id: \.self) { f in
                     if f < nyquist {
@@ -139,5 +134,28 @@ struct SpectrogramView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// Shows the spectrogram through a CALayer so scaling and color matching happen in
+/// Core Animation on the GPU, instead of SwiftUI converting a new image every frame.
+struct SpectrogramLayer: NSViewRepresentable {
+    let image: CGImage?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        let layer = CALayer()
+        layer.backgroundColor = NSColor.black.cgColor
+        layer.contentsGravity = .resize
+        layer.magnificationFilter = .nearest
+        layer.minificationFilter = .linear
+        layer.actions = ["contents": NSNull()] // no implicit cross-fade between frames
+        view.layer = layer
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        view.layer?.contents = image
     }
 }
