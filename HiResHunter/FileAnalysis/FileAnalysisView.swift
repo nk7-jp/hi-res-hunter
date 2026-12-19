@@ -105,7 +105,13 @@ struct FileReportView: View {
                 BlockPanel(title: "ラウドネス・ダイナミクス",
                            explanation: "曲全体の音量と抑揚。数値にカーソルを合わせると意味が出る。") { levelsCard }
                     .frame(minWidth: 280, maxWidth: .infinity)
-                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
+                BlockPanel(title: "ラウドネス分布",
+                           explanation: "曲の中でどの音量がどれだけ続いたか。横に長いほどその音量の時間が長い。S は 3 秒平均、M は 0.4 秒、TPL はピーク。右の括弧が LRA（音量差の幅）。") {
+                    LoudnessHistogramView(shortTerm: report.shortTermHistory, momentary: report.momentaryHistory,
+                                          peak: report.peakHistory, integrated: report.loudness.integrated)
+                }
+                .frame(width: 170)
+                                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
                     .frame(width: 210)
                 BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
                     RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
