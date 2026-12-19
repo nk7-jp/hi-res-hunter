@@ -457,9 +457,11 @@ final class FileAnalyzer {
         // No wall: walk down from Nyquist until the level leaves the noise floor.
         let bands = stride(from: 1000.0, to: nyquist - 250, by: 250).map { (hz: $0, level: mean($0, $0 + 250)) }
         let floor = bands.map(\.level).sorted()[bands.count / 20]
-        // A band counts as signal when it stands out of the floor, or when it is still within 40 dB
-        // of the mids: a steadily falling spectrum such as pink noise never flattens into a floor.
-        let top = bands.last { $0.level > floor + 3 || $0.level > reference - 40 }
+        // A band counts as signal when it stands out of the floor, or, for a full spectrum (not a
+        // few tones), when it is still within 40 dB of the mids: a steadily falling spectrum such as
+        // pink noise never flattens into a floor.
+        let dense = reference > -100
+        let top = bands.last { $0.level > floor + 3 || (dense && $0.level > reference - 40) }
         return (min(nyquist, (top?.hz ?? nyquist) + 250), 0)
     }
 
