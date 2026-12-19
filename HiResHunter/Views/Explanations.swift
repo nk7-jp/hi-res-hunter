@@ -1,0 +1,63 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    /// Show plain-language explanations under each block's title.
+    @Entry var explainMode = false
+    /// Spectrum views react to hover / zoom / pan (off in the mini panel, where dragging moves the panel).
+    @Entry var interactiveFrequencyViews = true
+}
+
+/// Plain-language explanations for blocks and numbers (shown in explain mode and as tooltips).
+enum Explain {
+    static func block(_ kind: BlockKind) -> String {
+        switch kind {
+        case .spectrum:
+            "音を周波数ごとに分けた強さ。左が低音、右が高音。黄色い線は少し前までの最大値。⌥+スクロールかピンチで拡大、ドラッグで移動、ダブルクリックで元に戻る。"
+        case .spectrogram:
+            "スペクトラムの時間変化。横が時間（右が今）、縦が周波数、明るいほど強い。上のほうが急に暗くなる高さが、その音源の高域の限界。"
+        case .spectrumWaterfall:
+            "上がスペクトラム、下が時間の流れ（上が今）。横軸の周波数は上下でそろっていて、拡大や移動も連動する。"
+        case .level:
+            "左右それぞれの音量の針。ピークは一瞬の最大、RMS は平均的な大きさ。0 dBFS を超えると音が割れる。"
+        case .loudness:
+            "人の耳に近い重み付けで測った音量（LUFS）。M は 0.4 秒、S は 3 秒、I は曲全体の平均。配信サービスは I をおよそ -14 LUFS にそろえる。"
+        case .stereo:
+            "左右の広がり。中央に縦長なら真ん中に集まった音、横に広がるほどステレオ感が強い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。"
+        case .oscilloscope:
+            "音の波形そのもの。上下の振れ幅が音量。L が緑、R が黄。"
+        case .radar:
+            "ラウドネスの時間変化を時計回りに描いたもの。中心から遠いほど大きい音。塗りが 3 秒平均（ショートターム）、白線が 0.4 秒（モーメンタリ）。緑の輪が目安の -14 LUFS。右クリックで 1 周の長さを変えられる。"
+        }
+    }
+
+    static let metrics: [String: String] = [
+        "Peak": "サンプルの最大値。0 dBFS が上限。",
+        "RMS": "0.3 秒間の平均的な大きさ。耳で感じる音量に近い。",
+        "True Peak": "サンプルの間の本当の山の高さ。再生時に 0 dBTP を超えると割れることがある。",
+        "Max Peak": "測り始めてからのピークの最大。",
+        "Max TP": "測り始めてからのトゥルーピークの最大。-1 dBTP 以下が配信の目安。",
+        "Clips": "0 dBFS に張り付いたサンプルの数。多いと音割れの可能性。",
+        "LRA": "ラウドネスレンジ。曲の中の音量差の大きさ。小さいほど音量が一定。",
+        "DR": "ダイナミックレンジ（TT DR 方式）。大きいほど抑揚が残っている。DR6 以下は音圧競争で潰れ気味。",
+        "クレストファクタ": "ピークと平均の差。大きいほどメリハリがある。",
+        "位相相関": "+1 は左右が同じ（モノラル）、0 は無関係、マイナスは逆相。",
+        "S / M": "サイド（左右の差）とミッド（中央）の比。大きいほど広がりが強い。",
+        "有効ビット数": "実際に使われているビット数。24 bit ファイルでも下位が全部 0 なら、中身は 16 bit。",
+        "インテグレーテッド": "曲全体の平均ラウドネス。配信サービスはこれを -14 LUFS 前後にそろえて再生する。",
+        "最大モーメンタリ": "0.4 秒ごとのラウドネスの最大。一瞬の大きさ。",
+        "最大ショートターム": "3 秒ごとのラウドネスの最大。サビなどの大きさ。",
+        "サンプルピーク": "サンプルの最大値。0 dBFS が上限。",
+        "トゥルーピーク": "サンプルの間の本当の山の高さ。0 dBTP を超えると再生時に割れることがある。",
+        "クリップ": "0 dBFS に 3 サンプル以上張り付いた箇所の数。音割れの可能性。",
+        "L − R": "左右の音量差。プラスなら左が大きい。",
+        "落ち込み": "境目の前後 1 kHz での音量の落ち方。大きいほどスパッと切れている（圧縮やフィルターの跡）。",
+        "高域の境目": "平均スペクトルで信号がある一番高い周波数。16 kHz や 20 kHz でスパッと切れるのは圧縮音源の特徴。",
+    ]
+}
+
+extension View {
+    /// Adds a tooltip if there is an explanation for `label`.
+    func explained(_ label: String) -> some View {
+        help(Explain.metrics[label] ?? "")
+    }
+}

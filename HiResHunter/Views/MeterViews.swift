@@ -78,6 +78,7 @@ struct LevelMeterView: View {
             Text("\(Format.dB(l)) / \(Format.dB(r))")
                 .foregroundStyle(warn ? Theme.warning : Theme.value)
         }
+        .explained(label)
     }
 }
 

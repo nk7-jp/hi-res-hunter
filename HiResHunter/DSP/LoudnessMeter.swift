@@ -100,6 +100,15 @@ final class LoudnessMeter {
         return v
     }
 
+    /// Momentary and short-term loudness every 100 ms since the start (LUFS),
+    /// aligned so index i is the same moment in both.
+    func histories() -> (momentary: [Float], shortTerm: [Float]) {
+        let m = momentaryPowers.map { Float(Self.lufs($0)) }
+        let pad = max(0, m.count - shortTermPowers.count)
+        let st = [Float](repeating: -.infinity, count: pad) + shortTermPowers.map { Float(Self.lufs($0)) }
+        return (m, st)
+    }
+
     static func lufs(_ power: Double) -> Double {
         power > 0 ? -0.691 + 10 * log10(power) : -.infinity
     }

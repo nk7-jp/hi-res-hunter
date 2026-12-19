@@ -42,7 +42,7 @@ func openAudioSource(_ url: URL) throws -> AudioSource {
     case "dsf": return try DSDSource(url: url, container: .dsf)
     case "dff", "dsdiff": return try DSDSource(url: url, container: .dff)
     case "ogg", "opus", "oga":
-        throw AudioSourceError.unsupported("Ogg / Opus（次の更新で対応予定）")
+        throw AudioSourceError.unsupported("Ogg / Opus")
     default: return try AVFileSource(url: url)
     }
 }
@@ -76,7 +76,7 @@ final class AVFileSource: AudioSource {
                 }
             }
         }
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
         info = SourceInfo(
             url: url,
             formatName: Self.name(for: asbd.mFormatID, ext: url.pathExtension),
@@ -96,6 +96,8 @@ final class AVFileSource: AudioSource {
     }
 
     func read(maxFrames: Int, left: inout [Float], right: inout [Float]) throws -> Bool {
+        // AVAudioFile throws eofErr instead of returning zero frames at the end.
+        guard file.framePosition < file.length else { return false }
         buffer.frameLength = 0
         let count = AVAudioFrameCount(min(maxFrames, Int(buffer.frameCapacity)))
         try file.read(into: buffer, frameCount: count)

@@ -7,6 +7,8 @@ struct ContentView: View {
     @Environment(AnalysisEngine.self) private var engine
     @Environment(LayoutStore.self) private var store
     @Environment(MiniPanelController.self) private var miniPanel
+    @Environment(ViewSettings.self) private var settings
+    @AppStorage("jp.nk7.HiResHunter.explain") private var explain = false
     @AppStorage("jp.nk7.HiResHunter.mode") private var mode = Mode.realtime
     @State private var renaming = false
     @State private var newName = ""
@@ -20,10 +22,15 @@ struct ContentView: View {
             }
         }
         .padding(8)
+        .environment(\.explainMode, explain)
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .frame(minWidth: 1000, minHeight: 600)
-        .onAppear { engine.start() }
+        .onAppear {
+            engine.setFrequencyScale(settings.scale)
+            engine.start()
+        }
+        .onChange(of: settings.scale) { _, scale in engine.setFrequencyScale(scale) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
             engine.updateColorSpace(for: (note.object as? NSWindow)?.screen)
         }
@@ -34,10 +41,21 @@ struct ContentView: View {
         }
     }
 
+    /// Uses icons instead of labels when the window is too narrow for everything.
     private var header: some View {
-        HStack(spacing: 12) {
-            Text("Hi-Res Hunter")
-                .font(.system(size: 13, weight: .bold))
+        ViewThatFits(in: .horizontal) {
+            header(compact: false)
+            header(compact: true)
+        }
+    }
+
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 12) {
+            if !compact {
+                Text("Hi-Res Hunter")
+                    .font(.system(size: 13, weight: .bold))
+                    .fixedSize()
+            }
             Picker("モード", selection: $mode) {
                 Text("リアルタイム").tag(Mode.realtime)
                 Text("ファイル").tag(Mode.file)
@@ -45,21 +63,38 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 180)
-            statusBadge
-            if engine.state == .running {
-                Text(String(format: "%.1f kHz", engine.sampleRate / 1000))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Theme.label)
-                    .help("Mac の出力デバイスのサンプルレート")
+            // The system-audio status would be confused with the file's own rate in file mode.
+            if mode == .realtime {
+                if compact {
+                    statusBadge.labelStyle(.iconOnly)
+                } else {
+                    statusBadge.lineLimit(1)
+                }
+                if engine.state == .running {
+                    Text(String(format: "%.1f kHz", engine.sampleRate / 1000))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.label)
+                        .fixedSize()
+                        .help("Mac の出力デバイスのサンプルレート")
+                }
             }
             Spacer()
 
-            if mode == .realtime { layoutControls }
+            if mode == .realtime {
+                scaleControls
+                layoutControls(compact: compact)
+            }
+
+            Toggle(isOn: $explain) {
+                headerLabel("説明", "questionmark.circle", compact)
+            }
+            .toggleStyle(.button)
+            .help("各ブロックと数値の意味を表示する。数値にカーソルを合わせても説明が出る")
 
             Button {
-                miniPanel.toggle(engine: engine, store: store)
+                miniPanel.toggle(engine: engine, store: store, settings: settings)
             } label: {
-                Label("常時表示", systemImage: miniPanel.isVisible ? "pip.fill" : "pip")
+                headerLabel("常時表示", miniPanel.isVisible ? "pip.fill" : "pip", compact)
             }
             .help("画面の好きな位置に置ける小さなパネル（⌘⇧P）")
 
@@ -71,7 +106,34 @@ struct ContentView: View {
         .padding(.horizontal, 4)
     }
 
-    @ViewBuilder private var layoutControls: some View {
+    @ViewBuilder private var scaleControls: some View {
+        @Bindable var settings = settings
+        Picker("周波数軸", selection: $settings.scale) {
+            ForEach(FrequencyScale.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 110)
+        .help("周波数軸を対数かリニアにする。スペクトラムとスペクトログラムが連動する")
+        if settings.isZoomed {
+            Button {
+                settings.resetZoom()
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+            }
+            .help("周波数の拡大を元に戻す（グラフをダブルクリックでも戻る）")
+        }
+    }
+
+    @ViewBuilder private func headerLabel(_ title: String, _ icon: String, _ compact: Bool) -> some View {
+        if compact {
+            Label(title, systemImage: icon).labelStyle(.iconOnly)
+        } else {
+            Label(title, systemImage: icon).fixedSize()
+        }
+    }
+
+    @ViewBuilder private func layoutControls(compact: Bool) -> some View {
         @Bindable var store = store
         Picker("レイアウト", selection: $store.currentID) {
             ForEach(store.layouts) { layout in
@@ -79,7 +141,7 @@ struct ContentView: View {
             }
         }
         .labelsHidden()
-        .frame(width: 170)
+        .frame(width: compact ? 140 : 170)
 
         Menu {
             Button("新しいレイアウト") { store.newLayout() }
@@ -104,13 +166,13 @@ struct ContentView: View {
                     Button(kind.japaneseName) { store.add(kind) }
                 }
             } label: {
-                Label("ブロックを追加", systemImage: "plus")
+                headerLabel("ブロックを追加", "plus", compact)
             }
-            .frame(width: 140)
+            .frame(width: compact ? 50 : 140)
         }
 
         Toggle(isOn: $store.isEditing) {
-            Label("編集", systemImage: "square.and.pencil")
+            headerLabel("編集", "square.and.pencil", compact)
         }
         .toggleStyle(.button)
         .keyboardShortcut("e", modifiers: .command)

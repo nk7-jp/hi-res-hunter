@@ -21,6 +21,14 @@ struct BlockContent: View {
             }
         case .stereo: StereoBlock(model: engine.stereoModel)
         case .oscilloscope: OscilloscopeView(model: engine.waveformModel)
+        case .spectrumWaterfall:
+            VStack(spacing: 4) {
+                SpectrumBlock(model: engine.spectrumModel)
+                    .frame(maxHeight: .infinity)
+                WaterfallBlock(model: engine.spectrogramModel)
+                    .frame(maxHeight: .infinity)
+            }
+        case .radar: RadarBlock(model: engine.radarModel)
         }
     }
 }
@@ -44,6 +52,32 @@ struct SpectrogramBlock: View {
         s.spectrogram = model.image
         s.sampleRate = model.sampleRate
         return SpectrogramView(snapshot: s)
+            .viewing(.spectrogram)
+    }
+}
+
+struct WaterfallBlock: View {
+    let model: SpectrogramModel
+    var body: some View {
+        WaterfallView(image: model.waterfall, sampleRate: model.sampleRate)
+            .viewing(.waterfall)
+    }
+}
+
+extension View {
+    /// Tells the engine this view shows the image, so it is only built while someone looks at it.
+    func viewing(_ image: AnalysisEngine.ImageKind) -> some View {
+        modifier(ViewingModifier(image: image))
+    }
+}
+
+private struct ViewingModifier: ViewModifier {
+    @Environment(AnalysisEngine.self) private var engine
+    let image: AnalysisEngine.ImageKind
+    func body(content: Content) -> some View {
+        content
+            .onAppear { engine.setViewing(image, 1) }
+            .onDisappear { engine.setViewing(image, -1) }
     }
 }
 

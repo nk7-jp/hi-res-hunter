@@ -3,7 +3,7 @@ import Observation
 
 /// The kinds of analysis blocks that can be placed on the dashboard or the mini panel.
 enum BlockKind: String, Codable, CaseIterable, Identifiable {
-    case spectrum, spectrogram, level, loudness, stereo, oscilloscope
+    case spectrum, spectrogram, spectrumWaterfall, level, loudness, stereo, oscilloscope, radar
 
     var id: String { rawValue }
 
@@ -15,6 +15,8 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
         case .loudness: "Loudness (EBU R128)"
         case .stereo: "Stereo"
         case .oscilloscope: "Oscilloscope"
+        case .spectrumWaterfall: "Spectrum + Waterfall"
+        case .radar: "Loudness Radar"
         }
     }
 
@@ -26,6 +28,8 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
         case .loudness: "ラウドネス"
         case .stereo: "ステレオ"
         case .oscilloscope: "オシロスコープ"
+        case .spectrumWaterfall: "スペクトラム＋ウォーターフォール"
+        case .radar: "ラウドネスレーダー"
         }
     }
 
@@ -35,6 +39,8 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
         case .level: (3, 2)
         case .loudness: (4, 4)
         case .stereo: (3, 3)
+        case .spectrumWaterfall: (4, 4)
+        case .radar: (3, 3)
         default: (2, 2)
         }
     }
@@ -46,6 +52,8 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
         case .level: (3, 4)
         case .loudness: (4, 4)
         case .stereo: (4, 4)
+        case .spectrumWaterfall: (8, 6)
+        case .radar: (4, 4)
         }
     }
 }
@@ -112,9 +120,15 @@ final class LayoutStore {
 
     func add(_ kind: BlockKind) {
         var layout = current
-        let size = kind.defaultSize
-        let spot = firstFreeSpot(in: layout, w: size.w, h: size.h) ?? (0, 0)
-        layout.blocks.append(PlacedBlock(kind: kind, x: spot.0, y: spot.1, w: size.w, h: size.h))
+        // Fall back to the smallest size before letting the new block cover another one.
+        var size = kind.defaultSize
+        var spot = firstFreeSpot(in: layout, w: size.w, h: size.h)
+        if spot == nil, let small = firstFreeSpot(in: layout, w: kind.minSize.w, h: kind.minSize.h) {
+            size = kind.minSize
+            spot = small
+        }
+        let (x, y) = spot ?? (0, 0)
+        layout.blocks.append(PlacedBlock(kind: kind, x: x, y: y, w: size.w, h: size.h))
         current = layout
     }
 
