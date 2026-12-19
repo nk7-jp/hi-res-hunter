@@ -57,8 +57,43 @@ enum Explain {
 }
 
 extension View {
-    /// Adds a tooltip if there is an explanation for `label`.
-    func explained(_ label: String) -> some View {
-        help(Explain.metrics[label] ?? "")
+    /// Shows the explanation for `label` in a small bubble while the pointer rests on the row.
+    /// The system tooltip (`help`) proved unreliable inside the scrolling report, so this draws its own.
+    @ViewBuilder func explained(_ label: String) -> some View {
+        if let text = Explain.metrics[label] {
+            modifier(ExplainedModifier(text: text))
+        } else {
+            self
+        }
+    }
+}
+
+private struct ExplainedModifier: ViewModifier {
+    let text: String
+    @State private var hovering = false
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .background(hovering ? Color.white.opacity(0.05) : .clear)
+            .onHover { inside in
+                hovering = inside
+                if inside {
+                    // A short delay, so moving the pointer across the card doesn't flash bubbles.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        if hovering { shown = true }
+                    }
+                } else {
+                    shown = false
+                }
+            }
+            .popover(isPresented: $shown, arrowEdge: .leading) {
+                Text(text)
+                    .font(.system(size: 12))
+                    .frame(width: 260, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+            }
     }
 }
