@@ -1,0 +1,57 @@
+import SwiftUI
+
+enum Theme {
+    static let background = Color(red: 0.06, green: 0.07, blue: 0.08)
+    static let panel = Color(red: 0.10, green: 0.11, blue: 0.13)
+    static let grid = Color.white.opacity(0.08)
+    static let label = Color.white.opacity(0.45)
+    static let value = Color.white.opacity(0.92)
+    static let accent = Color(red: 0.25, green: 0.85, blue: 0.75)
+    static let peak = Color(red: 1.0, green: 0.75, blue: 0.25)
+    static let warning = Color(red: 1.0, green: 0.35, blue: 0.3)
+    static let mono = Font.system(.body, design: .monospaced)
+}
+
+/// A titled panel that every analysis block sits in.
+struct BlockPanel<Content: View>: View {
+    let title: String
+    var trailing: AnyView? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title.uppercased())
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.label)
+                Spacer()
+                trailing
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(10)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+enum Format {
+    static func dB(_ value: Float, digits: Int = 1) -> String {
+        value.isFinite ? String(format: "%.\(digits)f", value) : "-∞"
+    }
+
+    static func dB(_ value: Double, digits: Int = 1) -> String {
+        value.isFinite ? String(format: "%.\(digits)f", value) : "-∞"
+    }
+
+    static func hz(_ f: Double) -> String {
+        f >= 1000 ? (f.truncatingRemainder(dividingBy: 1000) == 0 ? "\(Int(f / 1000))k" : String(format: "%.1fk", f / 1000)) : "\(Int(f))"
+    }
+}
+
+/// Maps a frequency to 0…1 on a log axis.
+func logPosition(_ f: Double, min fMin: Double = 20, max fMax: Double) -> Double {
+    guard f > 0 else { return 0 }
+    return log(f / fMin) / log(fMax / fMin)
+}
