@@ -11,6 +11,14 @@ struct FileReport {
     var maxSpectrum: [Float] = []       // dBFS per bin, max over the file
     var fftSize = 8192
     var spectrogram: CGImage?           // linear frequency, whole file
+    /// Same data with frequency across (0 Hz on the left) and time running down.
+    var waterfall: CGImage?
+    /// dB per spectrogram cell, `spectrogramColumns` columns of `spectrogramRows` values, row 0 = 0 Hz.
+    var spectrogramDB: [Float] = []
+    /// Goniometer of the whole file as a density map: side across, mid up, green where samples gather.
+    var stereoDensity: CGImage?
+    var spectrogramColumns = 0
+    var spectrogramRows = 0
     var cutoffHz: Double?               // highest frequency with real content
     var cutoffSteepness: Double = 0     // dB drop at the cutoff, 0 if the signal fades out gradually
     var verdict = Verdict(level: .unknown, title: "", detail: "")
@@ -26,13 +34,28 @@ struct FileReport {
     var rms: Float = 0                  // linear, both channels
     var clippedRuns = 0                 // runs of ≥3 consecutive full-scale samples
     var dynamicRange: Int?              // DR value (TT DR meter method)
-    var crestFactorDB: Float { rms > 0 && samplePeak > 0 ? 20 * log10(samplePeak / rms) : 0 }
+    /// Crest factor as MusicScope shows it: the average over 50 ms blocks of peak minus RMS.
+    /// A single loud transient barely moves it, unlike the whole-file peak against the whole-file RMS.
+    var crestFactorDB: Float = 0
+    /// Peak-to-loudness ratio, averaged the same way: block peak minus the momentary loudness.
+    var plrDB: Float = 0
 
     // Loudness
     var loudness = LoudnessMeter.Values()
 
     var momentaryHistory: [Float] = []  // LUFS, evenly spaced over the file (≤ 3600 points)
     var shortTermHistory: [Float] = []
+    var peakHistory: [Float] = []       // dBFS sample peak over the same windows as momentaryHistory
+    /// Level at a point of the spectrogram: `x` is time and `y` frequency, both 0…1.
+    func spectrogramLevel(time x: Double, frequency y: Double) -> Float? {
+        guard spectrogramColumns > 0, spectrogramRows > 0 else { return nil }
+        let c = min(spectrogramColumns - 1, max(0, Int(x * Double(spectrogramColumns))))
+        let r = min(spectrogramRows - 1, max(0, Int(y * Double(spectrogramRows))))
+        return spectrogramDB[c * spectrogramRows + r]
+    }
+
+    /// Seconds between two history points.
+    var historyInterval: Double = 0.1
 
     // Stereo
     var correlation: Float = 0
@@ -88,6 +111,7 @@ final class FileAnalyzer {
         // Spectrogram: one column per (totalFrames / width) frames, linear frequency.
         let sgW = spectrogramWidth, sgH = spectrogramHeight
         var sgPixels = [UInt32](repeating: 0xFF00_0000, count: sgW * sgH)
+        var sgDB = [Float](repeating: -200, count: sgW * sgH)
         var nextColumn = 0
 
         // Waveform overview
@@ -110,10 +134,21 @@ final class FileAnalyzer {
         let drBlock = Int(rate * 3)
         var drSumL = 0.0, drSumR = 0.0, drPeakL: Float = 0, drPeakR: Float = 0, drCount = 0
         var drRmsL: [Double] = [], drRmsR: [Double] = []
+        // Sample peak per 100 ms block, for the radar.
+        let peakBlockLength = max(1, Int(rate / 10))
+        var blockPeak: Float = 0, blockCount = 0
+        var blockPeaks: [Float] = []
+        // 50 ms blocks for the crest factor and PLR.
+        let crestBlockLength = max(1, Int(rate / 20))
+        var crestPeak: Float = 0, crestSum = 0.0, crestCount = 0
+        var crestBlocks: [(peak: Float, power: Double)] = []
         var drPeaksL: [Float] = [], drPeaksR: [Float] = []
 
         // Stereo
         var sLL = 0.0, sRR = 0.0, sLR = 0.0, sM = 0.0, sS = 0.0
+        let gonioSize = 160
+        var gonio = [UInt32](repeating: 0, count: gonioSize * gonioSize)
+        var gonioTick = 0
 
         func countBits(_ v: Float) {
             let q = Int32(max(-8_388_608, min(8_388_607, (v * scale).rounded())))
@@ -142,6 +177,19 @@ final class FileAnalyzer {
                 let l = left[i], r = right[i]
                 let al = abs(l), ar = abs(r)
                 peak = max(peak, max(al, ar))
+                blockPeak = max(blockPeak, max(al, ar))
+                crestPeak = max(crestPeak, max(al, ar))
+                crestSum += Double(l * l + r * r)
+                crestCount += 1
+                if crestCount == crestBlockLength {
+                    crestBlocks.append((crestPeak, crestSum / Double(2 * crestCount)))
+                    crestPeak = 0; crestSum = 0; crestCount = 0
+                }
+                blockCount += 1
+                if blockCount == peakBlockLength {
+                    blockPeaks.append(blockPeak)
+                    blockPeak = 0; blockCount = 0
+                }
                 sumSq += Double(l * l + r * r)
 
                 // Clipping: three or more consecutive samples at full scale.
@@ -155,6 +203,14 @@ final class FileAnalyzer {
                 sLL += dl * dl; sRR += dr * dr; sLR += dl * dr
                 let m = (dl + dr) * 0.5, s = (dl - dr) * 0.5
                 sM += m * m; sS += s * s
+                // Every 4th sample is plenty for the density map. Full scale on one side reaches the edge.
+                gonioTick &+= 1
+                if gonioTick & 3 == 0 {
+                    let half = Double(gonioSize) / 2
+                    let gx = Int(half + (dr - dl) * 0.7071 * half / 1.05)
+                    let gy = Int(half - (dl + dr) * 0.7071 * half / 1.05)
+                    if gx >= 0, gx < gonioSize, gy >= 0, gy < gonioSize { gonio[gy * gonioSize + gx] &+= 1 }
+                }
 
                 // DR blocks
                 drSumL += dl * dl; drSumR += dr * dr
@@ -199,7 +255,7 @@ final class FileAnalyzer {
                     }
                     fftCount += 1
                     while nextColumn < sgW && frameIndex >= nextColumnFrame {
-                        drawColumn(&sgPixels, x: nextColumn, width: sgW, height: sgH, power: mags)
+                        drawColumn(&sgPixels, &sgDB, x: nextColumn, width: sgW, height: sgH, power: mags)
                         nextColumn += 1
                         nextColumnFrame = Int64(nextColumn) * totalFrames / Int64(sgW)
                     }
@@ -222,6 +278,16 @@ final class FileAnalyzer {
         report.averageSpectrum = avg.map { $0 > 1e-20 ? 10 * log10($0) : -200 }
         report.maxSpectrum = powerMax.map { $0 > 1e-20 ? 10 * log10($0) : -200 }
         report.spectrogram = makeImage(sgPixels, width: sgW, height: sgH)
+        // Transpose: column x becomes row x, and the top row (Nyquist) goes to the right.
+        var wfPixels = [UInt32](repeating: 0xFF00_0000, count: sgW * sgH)
+        for x in 0..<sgW {
+            for y in 0..<sgH { wfPixels[x * sgH + (sgH - 1 - y)] = sgPixels[y * sgW + x] }
+        }
+        report.waterfall = makeImage(wfPixels, width: sgH, height: sgW)
+        report.spectrogramDB = sgDB
+        report.stereoDensity = Self.densityImage(gonio, size: gonioSize)
+        report.spectrogramColumns = sgW
+        report.spectrogramRows = sgH
         let (cutoff, steep) = detectCutoff(report.averageSpectrum, sampleRate: rate, fftSize: fftSize)
         // DSD noise shaping fills the top of the band, so a cutoff means nothing there.
         report.cutoffHz = info.isDSD ? nil : cutoff
@@ -255,6 +321,31 @@ final class FileAnalyzer {
         let stride = max(1, mh.count / 3600)
         report.momentaryHistory = Swift.stride(from: 0, to: mh.count, by: stride).map { mh[$0] }
         report.shortTermHistory = Swift.stride(from: 0, to: sh.count, by: stride).map { sh[$0] }
+        // Momentary point k covers the 400 ms ending at block k + 3; use the same window for the peak,
+        // and the loudest one when several points are merged.
+        if blockCount > 0 { blockPeaks.append(blockPeak) }
+        report.peakHistory = Swift.stride(from: 0, to: mh.count, by: stride).map { start in
+            let lo = min(start, blockPeaks.count), hi = min(blockPeaks.count, start + stride + 3)
+            let p = blockPeaks[lo..<hi].max() ?? 0
+            return p > 0 ? 20 * log10(p) : -.infinity
+        }
+        report.historyInterval = 0.1 * Double(stride)
+
+        // Crest factor and PLR, MusicScope style (checked against it with test tones and music).
+        var crestTotal = 0.0, plrTotal = 0.0, crestN = 0, plrN = 0
+        for (j, b) in crestBlocks.enumerated() where b.peak > 0 && b.power > 1e-7 {   // skip below -70 dB
+            let peakDB = 20 * log10(Double(b.peak))
+            crestTotal += peakDB - 10 * log10(b.power)
+            crestN += 1
+            // Momentary point k is the 400 ms ending at (k + 4) × 100 ms.
+            let k = (j + 1) / 2 - 4
+            if k >= 0, k < mh.count, mh[k].isFinite, mh[k] > -70 {
+                plrTotal += peakDB - Double(mh[k])
+                plrN += 1
+            }
+        }
+        report.crestFactorDB = crestN > 0 ? Float(crestTotal / Double(crestN)) : 0
+        report.plrDB = plrN > 0 ? Float(plrTotal / Double(plrN)) : 0
 
         // Stereo
         let denom = sqrt(sLL * sRR)
@@ -289,7 +380,7 @@ final class FileAnalyzer {
         return p
     }
 
-    private static func drawColumn(_ pixels: inout [UInt32], x: Int, width: Int, height: Int, power: [Float]) {
+    private static func drawColumn(_ pixels: inout [UInt32], _ dbGrid: inout [Float], x: Int, width: Int, height: Int, power: [Float]) {
         let bins = power.count
         let floorDB: Float = -130
         for y in 0..<height {
@@ -300,7 +391,22 @@ final class FileAnalyzer {
             for b in lo..<min(hi, bins) { m = max(m, power[b]) }
             let db = m > 1e-20 ? 10 * log10(m) : -200
             pixels[y * width + x] = SpectrogramBuffer.color(for: (db - floorDB) / -floorDB)
+            dbGrid[x * height + (height - 1 - y)] = db
         }
+    }
+
+    /// Log-scaled counts as a green glow on black.
+    private static func densityImage(_ counts: [UInt32], size: Int) -> CGImage? {
+        let top = Double(counts.max() ?? 0)
+        guard top > 0 else { return nil }
+        let pixels = counts.map { c -> UInt32 in
+            guard c > 0 else { return 0xFF00_0000 }
+            let t = log(1 + Double(c)) / log(1 + top)          // 0…1
+            let g = UInt32(min(255, 40 + 215 * t))
+            let r = UInt32(min(255, 120 * t * t)), b = UInt32(min(255, 40 * t))
+            return 0xFF00_0000 | (r << 16) | (g << 8) | b
+        }
+        return makeImage(pixels, width: size, height: size)
     }
 
     private static func makeImage(_ pixels: [UInt32], width: Int, height: Int) -> CGImage? {
@@ -351,7 +457,11 @@ final class FileAnalyzer {
         // No wall: walk down from Nyquist until the level leaves the noise floor.
         let bands = stride(from: 1000.0, to: nyquist - 250, by: 250).map { (hz: $0, level: mean($0, $0 + 250)) }
         let floor = bands.map(\.level).sorted()[bands.count / 20]
-        let top = bands.last { $0.level > floor + 3 }
+        // A band counts as signal when it stands out of the floor, or, for a full spectrum (not a
+        // few tones), when it is still within 40 dB of the mids: a steadily falling spectrum such as
+        // pink noise never flattens into a floor.
+        let dense = reference > -100
+        let top = bands.last { $0.level > floor + 3 || (dense && $0.level > reference - 40) }
         return (min(nyquist, (top?.hz ?? nyquist) + 250), 0)
     }
 

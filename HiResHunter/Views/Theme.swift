@@ -51,11 +51,14 @@ struct BlockPanel<Content: View>: View {
 
 enum Format {
     static func dB(_ value: Float, digits: Int = 1) -> String {
-        value.isFinite ? String(format: "%.\(digits)f", value) : "-∞"
+        dB(Double(value), digits: digits)
     }
 
     static func dB(_ value: Double, digits: Int = 1) -> String {
-        value.isFinite ? String(format: "%.\(digits)f", value) : "-∞"
+        guard value.isFinite else { return "-∞" }
+        let s = String(format: "%.\(digits)f", value)
+        // A tiny negative value rounds to "-0.0"; show it as 0.
+        return Double(s) == 0 ? String(format: "%.\(digits)f", 0.0) : s
     }
 
     static func hz(_ f: Double) -> String {

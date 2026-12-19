@@ -74,8 +74,9 @@ struct FileAnalysisView: View {
 struct FileReportView: View {
     let report: FileReport
     let onOpen: () -> Void
-    /// Below this height the cards would overlap, so the report scrolls instead.
-    private let minimumHeight: CGFloat = 720
+    @Environment(\.explainMode) private var explain
+    /// Below this height the cards would overlap; explanations need more room.
+    private var minimumHeight: CGFloat { explain ? 980 : 720 }
 
     var body: some View {
         GeometryReader { geo in
@@ -90,9 +91,9 @@ struct FileReportView: View {
         VStack(spacing: 8) {
             header
             HStack(spacing: 8) {
-                BlockPanel(title: "Spectrogram（全体・リニア周波数）",
-                           explanation: "曲の最初から最後までの周波数の変化。横が時間、縦が周波数。点線が高域の境目。") {
-                    FileSpectrogramView(report: report)
+                BlockPanel(title: "スペクトラム＋スペクトログラム（周波数連動）",
+                           explanation: "上は曲全体の平均（緑）と最大（黄）の周波数分布。下はその時間変化で、上から下へ時間が進む。横軸の周波数は上下で共通。点線が高域の境目。カーソルを当てると周波数・レベル・時刻が出る。") {
+                    FileLinkedSpectrumView(report: report)
                 }
                 VStack(spacing: 8) {
                     verdictCard
@@ -102,20 +103,23 @@ struct FileReportView: View {
             }
             .frame(maxHeight: .infinity)
             HStack(spacing: 8) {
-                BlockPanel(title: "平均スペクトラム",
-                           explanation: "曲全体の平均（緑）と最大（黄）の周波数分布。点線が検出した高域の境目。") { FileSpectrumView(report: report) }
                 BlockPanel(title: "ラウドネス・ダイナミクス",
                            explanation: "曲全体の音量と抑揚。数値にカーソルを合わせると意味が出る。") { levelsCard }
-                    .frame(width: 300)
-                BlockPanel(title: "ステレオ", explanation: Explain.block(.stereo)) { stereoCard }
-                    .frame(width: 200)
+                    .frame(minWidth: 280, maxWidth: .infinity)
+                BlockPanel(title: "ラウドネス分布",
+                           explanation: "曲の中でどの音量がどれだけ続いたか。横に長いほどその音量の時間が長い。S は 3 秒平均、M は 0.4 秒、TPL はピーク。右の括弧が LRA（音量差の幅）。") {
+                    LoudnessHistogramView(shortTerm: report.shortTermHistory, momentary: report.momentaryHistory,
+                                          peak: report.peakHistory, integrated: report.loudness.integrated)
+                }
+                .frame(width: 170)
+                BlockPanel(title: "ステレオ", explanation: "曲全体の左右の広がり。縦が中央（ミッド）、横が左右の差（サイド）。縦長なら中央に集まった音、丸く広がるほどステレオ感が強い。明るいほどその位置に音が多い。位相相関がマイナスだとモノラルで聴いたときに音が消えやすい。") { stereoCard }
+                    .frame(width: 210)
                 BlockPanel(title: "ラウドネスレーダー（1周＝曲全体）", explanation: Explain.block(.radar)) {
-                    RadarCanvas(momentary: report.momentaryHistory, shortTerm: report.shortTermHistory,
-                                head: nil, integrated: report.loudness.integrated)
+                    FileRadar(report: report)
                 }
                 .frame(width: 250)
             }
-            .frame(height: 250)
+            .frame(height: explain ? 360 : 250)
             BlockPanel(title: "波形") { WaveformOverview(report: report) }
                 .frame(height: 90)
         }
@@ -224,12 +228,31 @@ struct FileReportView: View {
             row("トゥルーピーク", Format.dB(report.truePeak.dBFS) + " dBTP", warn: report.truePeak > 1)
             row("RMS", Format.dB(report.rms.dBFS) + " dBFS")
             row("クレストファクタ", String(format: "%.1f dB", report.crestFactorDB))
+            row("PLR", String(format: "%.1f dB", report.plrDB))
             row("クリップ", "\(report.clippedRuns) か所", warn: report.clippedRuns > 0)
         }
     }
 
     private var stereoCard: some View {
         VStack(alignment: .leading, spacing: 4) {
+            ZStack {
+                SpectrogramLayer(image: report.stereoDensity)
+                // Guides: L and R diagonals, as on the realtime goniometer.
+                GeometryReader { g in
+                    Path { p in
+                        p.move(to: .zero); p.addLine(to: CGPoint(x: g.size.width, y: g.size.height))
+                        p.move(to: CGPoint(x: g.size.width, y: 0)); p.addLine(to: CGPoint(x: 0, y: g.size.height))
+                    }
+                    .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                    Text("L").position(x: 8, y: 8)
+                    Text("R").position(x: g.size.width - 8, y: 8)
+                }
+                .font(.system(size: 9))
+                .foregroundStyle(Theme.label)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(maxWidth: .infinity, maxHeight: 140)
             row("位相相関", String(format: "%+.2f", report.correlation), warn: report.correlation < 0)
             row("S / M", Format.dB(report.sideToMidDB) + " dB")
             row("L − R", String(format: "%+.2f dB", report.balanceDB))
@@ -271,39 +294,11 @@ struct BitUsageView: View {
     }
 }
 
-/// Whole-file spectrogram with a linear frequency axis and the detected cutoff.
-struct FileSpectrogramView: View {
-    let report: FileReport
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                SpectrogramLayer(image: report.spectrogram)
-                let nyquist = report.info.sampleRate / 2
-                let step: Double = nyquist > 50_000 ? 10_000 : 5_000
-                ForEach(Array(stride(from: step, to: nyquist, by: step)), id: \.self) { f in
-                    let y = geo.size.height * (1 - f / nyquist)
-                    Text(Format.hz(f)).font(.system(size: 9)).foregroundStyle(.white.opacity(0.75))
-                        .position(x: 18, y: y)
-                }
-                if let c = report.cutoffHz {
-                    let y = geo.size.height * (1 - c / nyquist)
-                    Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: geo.size.width, y: y)) }
-                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    Text(String(format: "%.1f kHz", c / 1000))
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 4).background(Color.black.opacity(0.6))
-                        .position(x: geo.size.width - 40, y: max(10, y - 10))
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-    }
-}
-
 /// Average and max spectrum, linear frequency, with the cutoff marked.
 struct FileSpectrumView: View {
     let report: FileReport
+    /// Shared cursor, 0…1 across the frequency axis.
+    var hoverX: CGFloat? = nil
     private let floorDB: Float = -140
 
     var body: some View {
@@ -327,7 +322,30 @@ struct FileSpectrumView: View {
                 context.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
                                with: .color(Theme.accent), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
             }
+            if let hoverX {
+                let x = hoverX * size.width
+                context.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
+                               with: .color(Color.white.opacity(0.6)), lineWidth: 1)
+                let f = Double(hoverX) * nyquist
+                let avg = Self.level(report.averageSpectrum, at: Double(hoverX))
+                let mx = Self.level(report.maxSpectrum, at: Double(hoverX))
+                let text = Text(FileLinkedSpectrumView.frequency(f) + "\n").foregroundStyle(Theme.value)
+                    + Text("平均 " + Format.dB(avg) + " dB\n").foregroundStyle(Theme.accent)
+                    + Text("最大 " + Format.dB(mx) + " dB").foregroundStyle(Theme.peak)
+                let right = x > size.width - 110
+                context.draw(text.font(.system(size: 10, design: .monospaced)),
+                             at: CGPoint(x: right ? x - 6 : x + 6, y: 6), anchor: right ? .topTrailing : .topLeading)
+            }
         }
+    }
+
+    /// Value of a spectrum at 0…1 of the frequency axis, the loudest bin within ±0.25 %.
+    static func level(_ mags: [Float], at x: Double) -> Float {
+        guard !mags.isEmpty else { return -.infinity }
+        let c = Int(x * Double(mags.count))
+        let r = max(1, mags.count / 400)
+        let lo = max(0, c - r), hi = min(mags.count, c + r + 1)
+        return lo < hi ? mags[lo..<hi].max()! : -.infinity
     }
 
     private func yFor(_ db: Float, _ h: CGFloat) -> CGFloat {
@@ -366,5 +384,102 @@ struct WaveformOverview: View {
             }
             context.stroke(p, with: .color(Theme.accent.opacity(0.8)), lineWidth: max(1, size.width / CGFloat(n)))
         }
+    }
+}
+
+/// Spectrum on top and the spectrogram below with frequency across, sharing one frequency axis
+/// and one cursor, like MusicScope.
+struct FileLinkedSpectrumView: View {
+    let report: FileReport
+    @State private var hover: CGPoint?   // x: 0…1 frequency, y: 0…1 time (only over the spectrogram)
+    @State private var overSpectrogram = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+                FileSpectrumView(report: report, hoverX: hover?.x)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        if case .active(let p) = phase {
+                            hover = CGPoint(x: min(1, max(0, p.x / max(1, geo.size.width))), y: 0)
+                        } else {
+                            hover = nil
+                        }
+                        overSpectrogram = false
+                    }
+            }
+            .frame(maxHeight: .infinity)
+            GeometryReader { geo in
+                ZStack(alignment: .topLeading) {
+                    SpectrogramLayer(image: report.waterfall)
+                    if let c = report.cutoffHz {
+                        let x = geo.size.width * c / (report.info.sampleRate / 2)
+                        Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: geo.size.height)) }
+                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    }
+                    if let hover {
+                        let x = hover.x * geo.size.width
+                        Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: geo.size.height)) }
+                            .stroke(Color.white.opacity(0.6), lineWidth: 1)
+                        if overSpectrogram {
+                            let y = hover.y * geo.size.height
+                            Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: geo.size.width, y: y)) }
+                                .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            let right = x > geo.size.width - 110
+                            readout(at: hover)
+                                .position(x: right ? x - 60 : x + 60, y: min(max(26, y), geo.size.height - 26))
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let p) = phase {
+                        hover = CGPoint(x: min(1, max(0, p.x / max(1, geo.size.width))),
+                                        y: min(1, max(0, p.y / max(1, geo.size.height))))
+                        overSpectrogram = true
+                    } else {
+                        hover = nil; overSpectrogram = false
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+    }
+
+    private func readout(at p: CGPoint) -> some View {
+        let f = Double(p.x) * report.info.sampleRate / 2
+        let t = Double(p.y) * report.info.duration
+        let db = report.spectrogramLevel(time: Double(p.y), frequency: Double(p.x))
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(Self.frequency(f)).foregroundStyle(Theme.value)
+            Text(RadarCanvas.clock(t)).foregroundStyle(Theme.value)
+            Text((db.map { Format.dB($0) } ?? "-∞") + " dB").foregroundStyle(Theme.peak)
+        }
+        .font(.system(size: 10, design: .monospaced))
+        .padding(4)
+        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
+    }
+
+    static func frequency(_ f: Double) -> String {
+        f >= 1000 ? String(format: "%.2f kHz", f / 1000) : String(format: "%.0f Hz", f)
+    }
+}
+
+/// The file's radar, with the same line toggles as the realtime block.
+struct FileRadar: View {
+    let report: FileReport
+    @AppStorage("radarShowPLR") private var showPLR = true
+    @AppStorage("radarShowMomentary") private var showMomentary = false
+
+    var body: some View {
+        RadarCanvas(peak: report.peakHistory, shortTerm: report.shortTermHistory,
+                    momentary: report.momentaryHistory, head: nil,
+                    slotSeconds: report.historyInterval, integrated: report.loudness.integrated,
+                    showPLR: showPLR, showMomentary: showMomentary)
+            .contextMenu {
+                Toggle("PLR の線", isOn: $showPLR)
+                Toggle("モーメンタリの線", isOn: $showMomentary)
+            }
     }
 }

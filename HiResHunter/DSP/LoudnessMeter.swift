@@ -104,8 +104,17 @@ final class LoudnessMeter {
     /// aligned so index i is the same moment in both.
     func histories() -> (momentary: [Float], shortTerm: [Float]) {
         let m = momentaryPowers.map { Float(Self.lufs($0)) }
+        // Before 3 s have passed, treat the missing part of the window as silence, so the line
+        // rises from the start like MusicScope's.
         let pad = max(0, m.count - shortTermPowers.count)
-        let st = [Float](repeating: -.infinity, count: pad) + shortTermPowers.map { Float(Self.lufs($0)) }
+        var early: [Float] = []
+        var sum = 0.0
+        for i in 0..<min(pad, momentaryPowers.count) {
+            sum += momentaryPowers[i]
+            early.append(Float(Self.lufs(sum / 30)))
+        }
+        early += [Float](repeating: -.infinity, count: pad - early.count)
+        let st = early + shortTermPowers.map { Float(Self.lufs($0)) }
         return (m, st)
     }
 

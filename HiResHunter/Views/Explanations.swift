@@ -26,20 +26,21 @@ enum Explain {
         case .oscilloscope:
             "音の波形そのもの。上下の振れ幅が音量。L が緑、R が黄。"
         case .radar:
-            "ラウドネスの時間変化を時計回りに描いたもの。中心から遠いほど大きい音。塗りが 3 秒平均（ショートターム）、白線が 0.4 秒（モーメンタリ）。緑の輪が目安の -14 LUFS。右クリックで 1 周の長さを変えられる。"
+            "音量の時間変化を 12 時から時計回りに描いたもの。外側ほど大きい音。緑がピーク（0 dB に届くと赤）、橙が 3 秒平均のラウドネス（ショートターム）、水色が PLR（ピークとラウドネスの差。内側ほど差が大きく、メリハリがある）。カーソルを当てるとその時刻の値が出る。右クリックで線の表示を変えられる（リアルタイムでは 1 周の長さも）。"
         }
     }
 
     static let metrics: [String: String] = [
         "Peak": "サンプルの最大値。0 dBFS が上限。",
-        "RMS": "0.3 秒間の平均的な大きさ。耳で感じる音量に近い。",
+        "RMS": "平均的な音の大きさ。リアルタイムでは直近 0.3 秒、ファイル解析では曲全体の値。",
         "True Peak": "サンプルの間の本当の山の高さ。再生時に 0 dBTP を超えると割れることがある。",
         "Max Peak": "測り始めてからのピークの最大。",
         "Max TP": "測り始めてからのトゥルーピークの最大。-1 dBTP 以下が配信の目安。",
         "Clips": "0 dBFS に張り付いたサンプルの数。多いと音割れの可能性。",
         "LRA": "ラウドネスレンジ。曲の中の音量差の大きさ。小さいほど音量が一定。",
         "DR": "ダイナミックレンジ（TT DR 方式）。大きいほど抑揚が残っている。DR6 以下は音圧競争で潰れ気味。",
-        "クレストファクタ": "ピークと平均の差。大きいほどメリハリがある。",
+        "クレストファクタ": "ピークと平均（RMS）の差を 0.05 秒ごとに測った平均。大きいほどメリハリがある。MusicScope と同じ考え方。",
+        "PLR": "ピークとラウドネスの差（Peak to Loudness Ratio）の平均。大きいほど音圧で潰されていない。8 以下は詰め込み気味。",
         "位相相関": "+1 は左右が同じ（モノラル）、0 は無関係、マイナスは逆相。",
         "S / M": "サイド（左右の差）とミッド（中央）の比。大きいほど広がりが強い。",
         "有効ビット数": "実際に使われているビット数。24 bit ファイルでも下位が全部 0 なら、中身は 16 bit。",
@@ -56,8 +57,43 @@ enum Explain {
 }
 
 extension View {
-    /// Adds a tooltip if there is an explanation for `label`.
-    func explained(_ label: String) -> some View {
-        help(Explain.metrics[label] ?? "")
+    /// Shows the explanation for `label` in a small bubble while the pointer rests on the row.
+    /// The system tooltip (`help`) proved unreliable inside the scrolling report, so this draws its own.
+    @ViewBuilder func explained(_ label: String) -> some View {
+        if let text = Explain.metrics[label] {
+            modifier(ExplainedModifier(text: text))
+        } else {
+            self
+        }
+    }
+}
+
+private struct ExplainedModifier: ViewModifier {
+    let text: String
+    @State private var hovering = false
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .background(hovering ? Color.white.opacity(0.05) : .clear)
+            .onHover { inside in
+                hovering = inside
+                if inside {
+                    // A short delay, so moving the pointer across the card doesn't flash bubbles.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        if hovering { shown = true }
+                    }
+                } else {
+                    shown = false
+                }
+            }
+            .popover(isPresented: $shown, arrowEdge: .leading) {
+                Text(text)
+                    .font(.system(size: 12))
+                    .frame(width: 260, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+            }
     }
 }
