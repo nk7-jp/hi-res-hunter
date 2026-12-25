@@ -87,7 +87,7 @@ struct LevelBlock: View {
         var s = AnalysisSnapshot()
         s.left = model.left
         s.right = model.right
-        return LevelMeterView(snapshot: s)
+        return LevelMeterView(snapshot: s, crest: model.crest, plr: model.plr, balance: model.balance, bitrate: model.bitrate)
     }
 }
 

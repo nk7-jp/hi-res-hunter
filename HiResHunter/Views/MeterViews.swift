@@ -1,18 +1,23 @@
 import SwiftUI
 
-/// L/R level meter: RMS bar, peak tick, and numeric readouts.
+/// L/R level meter: RMS bar, peak tick, numeric readouts, last-3-second dynamics and the guessed source.
 struct LevelMeterView: View {
     let snapshot: AnalysisSnapshot
+    var crest = Double.nan
+    var plr = Double.nan
+    var balance = Double.nan
+    var bitrate: BitrateGuess?
     private let floor: Float = -60
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             HStack(spacing: 6) {
                 bar(snapshot.left, "L")
                 bar(snapshot.right, "R")
                 scale
             }
             VStack(alignment: .leading, spacing: 4) {
+                Spacer(minLength: 0)
                 row("Peak", snapshot.left.peak.dBFS, snapshot.right.peak.dBFS)
                 row("RMS", snapshot.left.rms.dBFS, snapshot.right.rms.dBFS)
                 row("True Peak", snapshot.left.truePeak.dBFS, snapshot.right.truePeak.dBFS)
@@ -26,6 +31,15 @@ struct LevelMeterView: View {
                     Text("\(snapshot.left.clips) / \(snapshot.right.clips)")
                         .foregroundStyle(snapshot.left.clips + snapshot.right.clips > 0 ? Theme.warning : Theme.value)
                 }
+                if bitrate != nil {
+                    Divider().overlay(Theme.grid)
+                    single("Crest", number(crest, "dB"), key: "直近Crest")
+                    single("PLR", number(plr, "LU"), key: "直近PLR")
+                    single("バランス", balanceText, key: "バランス", color: abs(balance) >= 3 ? Theme.peak : Theme.value)
+                    Divider().overlay(Theme.grid)
+                    source
+                }
+                Spacer(minLength: 0)
             }
             .font(.system(size: 11, design: .monospaced))
             // In a narrow window the numbers shrink instead of being cut off at the right edge.
@@ -34,6 +48,54 @@ struct LevelMeterView: View {
             .frame(minWidth: 0)
             .layoutPriority(1)
         }
+    }
+
+    /// The guessed source: what it looks like, then the cutoff, how sure, and how much was heard.
+    @ViewBuilder private var source: some View {
+        let g = bitrate ?? .waiting
+        VStack(alignment: .leading, spacing: 3) {
+            Text("推定音源（直近30秒）")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.label)
+            Text(g.title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(g.lossy == true ? Theme.peak : g.lossy == false ? Theme.accent : Theme.value)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            Text(sourceDetail(g))
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.label)
+        }
+        .padding(.top, 2)
+        .explained("推定音源")
+        .help(g.detail)
+    }
+
+    private func sourceDetail(_ g: BitrateGuess) -> String {
+        var parts: [String] = []
+        if let hz = g.cutoffHz { parts.append(String(format: "上限 %.1f kHz", hz / 1000)) }
+        if !g.confidenceText.isEmpty { parts.append(g.confidenceText) }
+        parts.append("\(g.seconds)/\(BitrateEstimator.windowSeconds) 秒")
+        return parts.joined(separator: " ・ ")
+    }
+
+    private var balanceText: String {
+        guard balance.isFinite else { return "—" }
+        if abs(balance) < 0.05 { return "中央" }
+        return String(format: "%@ +%.1f dB", balance > 0 ? "L" : "R", abs(balance))
+    }
+
+    private func number(_ v: Double, _ unit: String) -> String {
+        v.isFinite ? String(format: "%.1f %@", v, unit) : "—"
+    }
+
+    private func single(_ label: String, _ value: String, key: String, color: Color = Theme.value) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Theme.label)
+            Spacer()
+            Text(value).foregroundStyle(color)
+        }
+        .explained(key)
     }
 
     private func fraction(_ v: Float) -> CGFloat {
@@ -57,7 +119,7 @@ struct LevelMeterView: View {
                         .offset(y: -geo.size.height * fraction(ch.peak.dBFS))
                 }
             }
-            .frame(width: 14)
+            .frame(width: 18)
             Text(name).font(.system(size: 9)).foregroundStyle(Theme.label)
         }
     }
@@ -204,7 +266,37 @@ struct StereoView: View {
     let snapshot: AnalysisSnapshot
 
     var body: some View {
-        HStack(spacing: 12) {
+        // A tall block (the right column of the standard layout) puts the numbers on top and gives
+        // the goniometer the full width; otherwise they sit side by side.
+        GeometryReader { geo in
+            if geo.size.height > geo.size.width * 1.15 {
+                VStack(alignment: .leading, spacing: 14) {
+                    numbers
+                    scope.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    scope
+                    VStack(alignment: .leading, spacing: 0) {
+                        numbers
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: 150) // the goniometer takes whatever is left
+                }
+            }
+        }
+    }
+
+    private var numbers: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            correlationBar
+            balance("L / R", snapshot.stereo.leftRMS, snapshot.stereo.rightRMS)
+            balance("M / S", snapshot.stereo.midRMS, snapshot.stereo.sideRMS)
+        }
+        .font(.system(size: 11, design: .monospaced))
+    }
+
+    private var scope: some View {
             Canvas { context, size in
                 let side = min(size.width, size.height)
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -235,16 +327,6 @@ struct StereoView: View {
                              at: CGPoint(x: 0, y: size.height), anchor: .bottomLeading)
             }
             .aspectRatio(1, contentMode: .fit)
-
-            VStack(alignment: .leading, spacing: 10) {
-                correlationBar
-                balance("L / R", snapshot.stereo.leftRMS, snapshot.stereo.rightRMS)
-                balance("M / S", snapshot.stereo.midRMS, snapshot.stereo.sideRMS)
-                Spacer()
-            }
-            .font(.system(size: 11, design: .monospaced))
-            .frame(width: 150) // the goniometer takes whatever is left
-        }
     }
 
     private var correlationBar: some View {

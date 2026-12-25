@@ -81,6 +81,30 @@ struct AnalysisSnapshot {
     var left = LevelMeter.Channel()
     var right = LevelMeter.Channel()
     var loudness = LoudnessMeter.Values()
+    /// Guessed source bit rate from the last 30 s (updated about once a second).
+    var bitrate = BitrateGuess.waiting
+    /// Last 3 s: peak minus RMS (dB), true peak minus short-term loudness (LU), left minus right RMS (dB).
+    var crest = Double.nan
+    var plr = Double.nan
+    var balance = Double.nan
+    @ObservationIgnored private var dynamics = DynamicsTracker()
+
+    /// Takes one ~100 ms readout, from this Mac or another PC.
+    func publish(left: LevelMeter.Channel, right: LevelMeter.Channel, loudness: LoudnessMeter.Values) {
+        self.left = left
+        self.right = right
+        self.loudness = loudness
+        dynamics.push(left: left, right: right)
+        crest = dynamics.crest
+        plr = dynamics.plr(shortTerm: loudness.shortTerm)
+        balance = dynamics.balance
+    }
+
+    func resetDynamics() {
+        dynamics.reset()
+        bitrate = .waiting
+        crest = .nan; plr = .nan; balance = .nan
+    }
 }
 
 @Observable final class StereoModel {
@@ -150,6 +174,11 @@ final class AnalysisEngine {
     @ObservationIgnored private var bufL: [Float] = []
     @ObservationIgnored private var bufR: [Float] = []
     @ObservationIgnored private var tickCount = 0
+    /// Source bit rate guess, fed by whatever is shown (this Mac or another PC). Touched only on `queue`.
+    @ObservationIgnored private let bitrate = BitrateEstimator()
+    @ObservationIgnored private var bitrateGuess = BitrateGuess.waiting
+    @ObservationIgnored private var lastBitrateEstimate = Date.distantPast
+    @ObservationIgnored private let bitrateClock = Date()
     /// When the tap last delivered audio. Touched only on `queue`.
     @ObservationIgnored private var lastAudio = Date()
     /// Highest true peak since the last radar slot (linear). Touched only on `queue`.
@@ -340,6 +369,9 @@ final class AnalysisEngine {
         // Analysis runs every ~16 ms. Graphs refresh every 2nd tick (~30 fps),
         // numeric readouts every 6th tick (~10 fps).
         tickCount += 1
+        if showingLocal && tickCount % 2 == 0 {
+            bitrate.add(mags, sampleRate: spectrum.sampleRate, time: Date().timeIntervalSince(bitrateClock))
+        }
         if tickCount % 4 == 0 {
             share.send(sampleRate: spectrum.sampleRate, spectrum: mags, points: stereo.points, scopeGain: stereo.scopeGain)
         }
@@ -372,6 +404,7 @@ final class AnalysisEngine {
         if publishNumbers { radarPeak = 0 }
         let loud = loudness.values
         let stereoValues = stereo.values
+        let guess = publishNumbers ? currentBitrateGuess() : nil
 
         DispatchQueue.main.async { [self] in
             if publishGraphs {
@@ -388,9 +421,8 @@ final class AnalysisEngine {
                 waveformModel.right = waveR
             }
             if publishNumbers {
-                meterModel.left = left
-                meterModel.right = right
-                meterModel.loudness = loud
+                meterModel.publish(left: left, right: right, loudness: loud)
+                if let guess, meterModel.bitrate != guess { meterModel.bitrate = guess }
                 // Numbers are published every ~100 ms: one radar slot each.
                 radarModel.push(momentary: loud.momentary, shortTerm: loud.shortTerm, peak: slotPeak, steps: 1)
                 radarModel.integrated = loud.integrated
@@ -407,13 +439,26 @@ final class AnalysisEngine {
         radarModel.reset()
         waveformModel.left = []
         waveformModel.right = []
+        meterModel.resetDynamics()
         if let source { sampleRate = source.sampleRate } else { sampleRate = tap.sampleRate }
         queue.async { [self] in
             viewingID = source?.id
             spectrogram.clear()
             waterfall.clear()
             peakHold = []
+            bitrate.reset()
+            bitrateGuess = .waiting
+            lastBitrateEstimate = .distantPast
         }
+    }
+
+    /// The bit rate guess, worked out again at most once a second. Call on `queue`.
+    private func currentBitrateGuess() -> BitrateGuess {
+        if Date().timeIntervalSince(lastBitrateEstimate) >= 1 {
+            bitrateGuess = bitrate.estimate()
+            lastBitrateEstimate = Date()
+        }
+        return bitrateGuess
     }
 
     private func refreshRemotes() {
@@ -439,6 +484,7 @@ final class AnalysisEngine {
 
         if let g = p.graph {
             let mags = g.spectrum
+            bitrate.add(mags, sampleRate: g.sampleRate, time: Date().timeIntervalSince(bitrateClock))
             if peakHold.count != mags.count {
                 peakHold = mags
             } else {
@@ -466,12 +512,12 @@ final class AnalysisEngine {
             }
         }
         if let n = p.numbers {
+            let guess = currentBitrateGuess()
             DispatchQueue.main.async { [self] in
                 guard viewing?.id == id else { return }
                 if sampleRate != n.sampleRate { sampleRate = n.sampleRate }
-                meterModel.left = n.left
-                meterModel.right = n.right
-                meterModel.loudness = n.loudness
+                meterModel.publish(left: n.left, right: n.right, loudness: n.loudness)
+                if meterModel.bitrate != guess { meterModel.bitrate = guess }
                 radarModel.push(momentary: n.loudness.momentary, shortTerm: n.loudness.shortTerm, peak: n.slotPeakDb, steps: 1)
                 radarModel.integrated = n.loudness.integrated
                 stereoModel.values = n.stereo
