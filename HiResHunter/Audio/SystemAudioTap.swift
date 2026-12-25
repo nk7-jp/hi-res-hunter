@@ -37,7 +37,9 @@ final class SystemAudioTap {
 
     deinit { stop() }
 
-    func start(handler: @escaping SampleHandler) throws {
+    /// - Parameter excludeSelf: leave this app's own playback out (used when sending to the LAN,
+    ///   so audio received from the LAN is not sent straight back).
+    func start(excludeSelf: Bool = false, handler: @escaping SampleHandler) throws {
         guard !isRunning else { return }
 
         // 1. A tap of everything playing to the default output device, left audible (unmuted).
@@ -45,7 +47,8 @@ final class SystemAudioTap {
         //    stereo tap was always delivered at 48 kHz.
         let (outputID, outputUID) = try Self.defaultOutputDevice()
         outputDeviceID = outputID
-        let description = CATapDescription(excludingProcesses: [], deviceUID: outputUID, stream: 0)
+        let excluded = excludeSelf ? Self.ownProcessObject().map { [$0] } ?? [] : []
+        let description = CATapDescription(excludingProcesses: excluded, deviceUID: outputUID, stream: 0)
         description.uuid = UUID()
         description.muteBehavior = .unmuted
         description.isPrivate = true
@@ -165,6 +168,21 @@ final class SystemAudioTap {
 
     private func check(_ status: OSStatus, _ step: String) throws {
         guard status == noErr else { throw TapError.coreAudio(step, status) }
+    }
+
+    /// This process as a Core Audio process object (nil until it has played something).
+    private static func ownProcessObject() -> AudioObjectID? {
+        var pid = getpid()
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                                UInt32(MemoryLayout<pid_t>.size), &pid, &size, &object)
+        return status == noErr && object != kAudioObjectUnknown ? object : nil
     }
 
     private static func defaultOutputDevice() throws -> (AudioObjectID, String) {

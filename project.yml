@@ -21,6 +21,7 @@ targets:
         CFBundleName: Hi-Res Hunter
         LSApplicationCategoryType: public.app-category.music
         NSAudioCaptureUsageDescription: 再生中の音を解析するために、システム音声を取得します。
+        NSLocalNetworkUsageDescription: LAN の別の PC と音（VBAN）をやりとりするために使います。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: jp.nk7.HiResHunter
