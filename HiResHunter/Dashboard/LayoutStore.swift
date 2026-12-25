@@ -37,7 +37,7 @@ enum BlockKind: String, Codable, CaseIterable, Identifiable {
     var minSize: (w: Int, h: Int) {
         switch self {
         case .level: (3, 2)
-        case .loudness: (4, 4)
+        case .loudness: (3, 4)
         case .stereo: (3, 3)
         case .spectrumWaterfall: (4, 4)
         case .radar: (3, 3)
@@ -93,6 +93,8 @@ final class LayoutStore {
         var panelKinds: [BlockKind]
         /// Set once the radar has been put on the standard layout (added after the first release).
         var radarOnStandard: Bool?
+        /// Set once the standard layout's loudness block has been narrowed to the radar's width.
+        var narrowLoudness: Bool?
     }
 
     init() {
@@ -102,10 +104,9 @@ final class LayoutStore {
             layouts = stored.layouts
             currentID = stored.layouts.contains { $0.id == stored.currentID } ? stored.currentID : stored.layouts[0].id
             panelKinds = stored.panelKinds
-            if stored.radarOnStandard != true {
-                addRadarToStandardLayout()
-                save()
-            }
+            if stored.radarOnStandard != true { addRadarToStandardLayout() }
+            if stored.narrowLoudness != true { replaceUntouchedStandard(Self.radarStandard) }
+            if stored.radarOnStandard != true || stored.narrowLoudness != true { save() }
         } else {
             let presets = Self.presets
             layouts = presets
@@ -209,7 +210,7 @@ final class LayoutStore {
     // MARK: - Private
 
     private func save() {
-        let stored = Stored(layouts: layouts, currentID: currentID, panelKinds: panelKinds, radarOnStandard: true)
+        let stored = Stored(layouts: layouts, currentID: currentID, panelKinds: panelKinds, radarOnStandard: true, narrowLoudness: true)
         if let data = try? JSONEncoder().encode(stored) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -234,11 +235,17 @@ final class LayoutStore {
             PlacedBlock(kind: .spectrum, x: 0, y: 0, w: 6, h: 4),
             PlacedBlock(kind: .radar, x: 6, y: 0, w: 3, h: 4),
             PlacedBlock(kind: .level, x: 9, y: 0, w: 3, h: 4),
-            PlacedBlock(kind: .spectrogram, x: 0, y: 4, w: 5, h: 4),
-            PlacedBlock(kind: .loudness, x: 5, y: 4, w: 4, h: 4),
+            PlacedBlock(kind: .spectrogram, x: 0, y: 4, w: 6, h: 4),
+            PlacedBlock(kind: .loudness, x: 6, y: 4, w: 3, h: 4),
             PlacedBlock(kind: .stereo, x: 9, y: 4, w: 3, h: 4),
         ]
     }
+
+    /// The standard layout when the radar first joined it (loudness 4 wide).
+    private static let radarStandard: [(BlockKind, Int, Int, Int, Int)] = [
+        (.spectrum, 0, 0, 6, 4), (.radar, 6, 0, 3, 4), (.level, 9, 0, 3, 4),
+        (.spectrogram, 0, 4, 5, 4), (.loudness, 5, 4, 4, 4), (.stereo, 9, 4, 3, 4),
+    ]
 
     /// The standard layout before the radar joined it, to recognise an untouched one.
     private static let oldStandard: [(BlockKind, Int, Int, Int, Int)] = [
@@ -251,16 +258,25 @@ final class LayoutStore {
     private func addRadarToStandardLayout() {
         guard let i = layouts.firstIndex(where: { $0.name == Self.standardName }),
               !layouts[i].blocks.contains(where: { $0.kind == .radar }) else { return }
-        let blocks = layouts[i].blocks
-        let untouched = blocks.count == Self.oldStandard.count && zip(blocks, Self.oldStandard).allSatisfy { b, o in
-            b.kind == o.0 && b.x == o.1 && b.y == o.2 && b.w == o.3 && b.h == o.4
-        }
-        if untouched {
+        if isStandard(layouts[i].blocks, Self.oldStandard) {
             layouts[i].blocks = Self.standardBlocks
         } else if let (x, y) = firstFreeSpot(in: layouts[i], w: BlockKind.radar.minSize.w, h: BlockKind.radar.minSize.h) {
             layouts[i].blocks.append(PlacedBlock(kind: .radar, x: x, y: y,
                                                  w: BlockKind.radar.minSize.w, h: BlockKind.radar.minSize.h))
         }
+    }
+
+    private func isStandard(_ blocks: [PlacedBlock], _ old: [(BlockKind, Int, Int, Int, Int)]) -> Bool {
+        blocks.count == old.count && zip(blocks, old).allSatisfy { b, o in
+            b.kind == o.0 && b.x == o.1 && b.y == o.2 && b.w == o.3 && b.h == o.4
+        }
+    }
+
+    /// Gives an untouched standard layout (still arranged as `old`) the current arrangement.
+    private func replaceUntouchedStandard(_ old: [(BlockKind, Int, Int, Int, Int)]) {
+        guard let i = layouts.firstIndex(where: { $0.name == Self.standardName }),
+              isStandard(layouts[i].blocks, old) else { return }
+        layouts[i].blocks = Self.standardBlocks
     }
 
     private static var presets: [DashboardLayout] {

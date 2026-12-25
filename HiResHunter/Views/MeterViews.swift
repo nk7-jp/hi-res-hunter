@@ -104,21 +104,28 @@ struct LoudnessView: View {
     var body: some View {
         let l = snapshot.loudness
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                big("M", l.momentary)
-                big("S", l.shortTerm)
-                big("I", l.integrated, highlight: true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("LRA").font(.system(size: 10)).foregroundStyle(Theme.label)
-                    Text(String(format: "%.1f LU", l.range)).font(.system(size: 15, design: .monospaced)).foregroundStyle(Theme.value)
-                    .lineLimit(1).fixedSize()
+            // Narrow blocks (the standard layout gives loudness the radar's width) put I and LRA on a second row.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    big("M", l.momentary)
+                    big("S", l.shortTerm)
+                    big("I", l.integrated, highlight: true)
+                    lra(l.range)
+                    Spacer(minLength: 0)
+                    resetButton
                 }
-                Spacer()
-                Button(action: onReset) {
-                    Image(systemName: "arrow.counterclockwise")
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        big("M", l.momentary)
+                        big("S", l.shortTerm)
+                        Spacer(minLength: 0)
+                        resetButton
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        big("I", l.integrated, highlight: true)
+                        lra(l.range)
+                    }
                 }
-                .controlSize(.small)
-                .help("インテグレーテッド、最大値、クリップ数をリセット")
             }
             HStack(spacing: 16) {
                 small("Max M", l.maxMomentary)
@@ -146,6 +153,22 @@ struct LoudnessView: View {
             Text("差はインテグレーテッドと各サービスの基準の差。プラスなら再生時に下げられます。")
                 .font(.system(size: 9))
                 .foregroundStyle(Theme.label)
+        }
+    }
+
+    private var resetButton: some View {
+        Button(action: onReset) {
+            Image(systemName: "arrow.counterclockwise")
+        }
+        .controlSize(.small)
+        .help("インテグレーテッド、最大値、クリップ数をリセット")
+    }
+
+    private func lra(_ range: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("LRA").font(.system(size: 10)).foregroundStyle(Theme.label)
+            Text(String(format: "%.1f LU", range)).font(.system(size: 15, design: .monospaced)).foregroundStyle(Theme.value)
+                .lineLimit(1).fixedSize()
         }
     }
 
