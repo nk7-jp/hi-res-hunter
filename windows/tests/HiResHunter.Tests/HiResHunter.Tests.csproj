@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/HiResHunter.Core/HiResHunter.Core.csproj" />
+    <ProjectReference Include="../../src/HiResHunter.App/HiResHunter.App.csproj" />
   </ItemGroup>
 </Project>

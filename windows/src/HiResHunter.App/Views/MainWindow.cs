@@ -444,8 +444,15 @@ public sealed class MainWindow : Window
         try
         {
             await _updater.DownloadAsync(update, new Progress<int>(p => _updateStatus.Text = $"新しい版をダウンロードしています… {p}%"));
-            _updater.Install();
-            (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+            _updateStatus.Text = "新しい版に入れ替えています…";
+            if (await _updater.InstallAsync())
+            {
+                (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+                return;
+            }
+            _update = null;
+            _updateNow.IsVisible = false;
+            _updateStatus.Text = "新しい版に入れ替えました。アプリを閉じて開き直してください。";
         }
         catch (UpdateException e) { _updateStatus.Text = e.Message; }
         finally

@@ -11,7 +11,7 @@ internal static class Program
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect();
 
-    /// <summary>画面を出さずに更新し、新しい版を起動する。終了コードは 0 = 更新した、2 = 最新、1 = 失敗。</summary>
+    /// <summary>画面を出さずに更新し、新しい版を起動する。終了コードは 0 = 更新した、2 = 最新、3 = 入れ替えたが起動できなかった、1 = 失敗。</summary>
     private static async Task<int> UpdateAsync()
     {
         try
@@ -19,8 +19,7 @@ internal static class Program
             var updater = Updater.Default();
             if (await updater.CheckAsync() is not { } update) return 2;
             await updater.DownloadAsync(update);
-            updater.Install();
-            return 0;
+            return await updater.InstallAsync() ? 0 : 3;
         }
         catch (UpdateException e) { Console.Error.WriteLine(e); return 1; }
     }

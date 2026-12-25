@@ -130,30 +130,48 @@ public sealed class Updater(Uri releases, Version current, string? target, strin
     }
 
     /// <summary>入れ替えて新しい版を起動する。このあとすぐにアプリを終えること。起動できなければ元の版に戻す。</summary>
-    public void Install(Action<string>? launch = null)
+    /// <returns>新しい版を起動できたか。false なら、入れ替えは済んだが自分では起動できなかった</returns>
+    public async Task<bool> InstallAsync(Action<string>? launch = null, TimeSpan? retryDelay = null)
     {
         if (target == null) throw new InvalidOperationException();
+        var delay = retryDelay ?? TimeSpan.FromSeconds(1);
         try
         {
-            Remove(Old);
-            Move(target, Old); // 動いている exe は上書きできないが、名前は変えられる
+            await RetryAsync(() => Remove(Old), delay);
+            await RetryAsync(() => Move(target, Old), delay); // 動いている exe は上書きできないが、名前は変えられる
             try
             {
-                Move(Staged, target);
-                (launch ?? Launch)(target);
+                await RetryAsync(() => Move(Staged, target), delay);
+                await RetryAsync(() => (launch ?? Launch)(target), delay);
+                return true;
             }
-            catch (Exception)
+            catch (Exception e) when (IsFileError(e))
             {
-                TryRemove(target);
-                Move(Old, target);
+                if (!Exists(target) || TryRemove(target)) Move(Old, target);
+                // 新しい版がつかまれていて消せないときは、そのまま置いておく。中身は確かめてあるので、次に開けば新しい版になる
+                else return false;
                 throw;
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception e) when (IsFileError(e))
         {
             throw new UpdateException("新しい版に入れ替えられなかったため、今の版のまま使います: " + e.Message, e);
         }
     }
+
+    private static bool IsFileError(Exception e) => e is IOException or UnauthorizedAccessException or Win32Exception;
+
+    /// <summary>置いたばかりのファイルは、ウイルス対策ソフトが調べ終わるまで開けないことがあるので、少し待って繰り返す。</summary>
+    private static async Task RetryAsync(Action action, TimeSpan delay)
+    {
+        for (var i = 0; ; i++)
+        {
+            try { action(); return; }
+            catch (Exception e) when (IsFileError(e) && i < 10) { await Task.Delay(delay); }
+        }
+    }
+
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     private static void Launch(string app)
     {
