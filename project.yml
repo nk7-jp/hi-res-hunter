@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.8" # Windows 版の Version とそろえる（Mac 版の更新確認がこれで比べる）
     CURRENT_PROJECT_VERSION: "1"
 targets:
   HiResHunter:

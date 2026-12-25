@@ -74,6 +74,7 @@ jobs:
             gh release create "$tag" dist/HiResHunter.exe dist/HiResHunter.exe.json --target "$GITHUB_SHA" --title "Hi-Res Hunter $tag" --generate-notes
           fi
           # Mac 版は版の番号が同じでも毎回差し替える。nk7.jp からは releases/latest/download/HiResHunter-mac.zip で最新を指す
-          gh release upload "$tag" dist/HiResHunter-mac.zip --clobber
+          packaging/write-manifest.sh "${tag#v}" dist/HiResHunter-mac.zip
+          gh release upload "$tag" dist/HiResHunter-mac.zip dist/HiResHunter-mac.zip.json --clobber
         env:
           GH_TOKEN: ${{ github.token }}
