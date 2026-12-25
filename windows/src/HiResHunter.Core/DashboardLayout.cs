@@ -1,6 +1,6 @@
 namespace HiResHunter.Core;
 
-public enum BlockKind { Spectrum, Radar, Level, Spectrogram, Loudness, Stereo, Apps }
+public enum BlockKind { Spectrum, Radar, Level, Spectrogram, Loudness, Stereo, Apps, Mixer }
 
 /// <summary>A block on the 12 × 8 grid.</summary>
 public readonly record struct BlockPlacement(BlockKind Kind, int Column, int Row, int ColumnSpan, int RowSpan);
@@ -28,11 +28,10 @@ public sealed record DashboardLayout(string Name, BlockPlacement[] Blocks)
         new(BlockKind.Spectrogram, 0, 4, 9, 4), new(BlockKind.Stereo, 9, 4, 3, 4),
     ]);
 
-    /// <summary>アプリごとの音量を操作しながら見る画面（Windows）。</summary>
-    public static readonly DashboardLayout Mixer = new("音量ミキサー",
+    /// <summary>ミキサーとアプリごとの音量を操作しながら見る画面（Windows）。</summary>
+    public static readonly DashboardLayout Mixer = new("ミキサー",
     [
-        new(BlockKind.Apps, 0, 0, 6, 8), new(BlockKind.Radar, 6, 0, 3, 4), new(BlockKind.Level, 9, 0, 3, 4),
-        new(BlockKind.Spectrum, 6, 4, 6, 4),
+        new(BlockKind.Mixer, 0, 0, 7, 8), new(BlockKind.Apps, 7, 0, 5, 4), new(BlockKind.Level, 7, 4, 5, 4),
     ]);
 
     public static readonly DashboardLayout[] Presets = [Standard, Loudness, Spectrum, Mixer];

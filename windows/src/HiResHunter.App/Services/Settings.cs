@@ -18,6 +18,9 @@ public sealed class Settings
     public bool MiniPanel { get; set; }
     /// <summary>このPCの解析結果を同じ LAN のほかの PC に送る</summary>
     public bool ShareSend { get; set; } = true;
+    public string? MixerOutputId { get; set; }
+    public List<StripSettings> MixerStrips { get; set; } = [];
+    public bool MixerOn { get; set; }
     public double? MiniX { get; set; }
     public double? MiniY { get; set; }
     public double? WindowWidth { get; set; }
