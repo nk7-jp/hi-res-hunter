@@ -93,7 +93,7 @@ struct SpectrumGrid: View, Equatable {
     }
 
     private func drawGrid(_ context: GraphicsContext, _ size: CGSize) {
-        for db in stride(from: 0, through: Int(floorDB), by: -20) {
+        for db in stride(from: 0, through: Int(floorDB), by: floorDB < -150 ? -40 : floorDB > -70 ? -10 : -20) {
             let yy = y(Float(db), size.height)
             context.stroke(Path { $0.move(to: CGPoint(x: 0, y: yy)); $0.addLine(to: CGPoint(x: size.width, y: yy)) },
                            with: .color(Theme.grid))

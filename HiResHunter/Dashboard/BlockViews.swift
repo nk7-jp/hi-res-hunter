@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Draws one block's content. Each case reads only its own model, so SwiftUI
@@ -10,7 +11,7 @@ struct BlockContent: View {
     var body: some View {
         switch kind {
         case .spectrum: SpectrumBlock(model: engine.spectrumModel)
-        case .spectrogram: SpectrogramBlock(model: engine.spectrogramModel)
+        case .spectrogram: SpectrogramOrWaterfallBlock(model: engine.spectrogramModel)
         case .level:
             if compact { CompactLevelBlock(model: engine.meterModel) } else { LevelBlock(model: engine.meterModel) }
         case .loudness:
@@ -33,15 +34,73 @@ struct BlockContent: View {
     }
 }
 
+/// Lower end of the spectrum's dB axis, like MusicScope's "-200dB Mode". Remembered between launches.
+enum SpectrumRange {
+    static let key = "jp.nk7.HiResHunter.spectrumFloor"
+    static let choices = [-60, -90, -120, -200]
+}
+
 struct SpectrumBlock: View {
     let model: SpectrumModel
+    @AppStorage(SpectrumRange.key) private var floor = -120
+
     var body: some View {
         var s = AnalysisSnapshot()
         s.spectrum = model.spectrum
         s.spectrumPeak = model.peak
         s.sampleRate = model.sampleRate
         s.fftSize = model.fftSize
-        return SpectrumView(snapshot: s)
+        let current = SpectrumRange.choices.contains(floor) ? floor : -120
+        return SpectrumView(snapshot: s, floorDB: Float(current))
+            .overlay(alignment: .topTrailing) {
+                // Text toggles like MusicScope's "-200dB Mode": the chosen one is green.
+                TextToggles(choices: SpectrumRange.choices.map { ($0, "\($0) dB") }, selection: $floor,
+                            help: "縦軸の下限。-200 dB にすると、とても小さい音やノイズの床まで見える")
+                    .padding(4)
+            }
+    }
+}
+
+/// A row of words that work as switches; the chosen one is drawn in the accent colour.
+struct TextToggles<Value: Hashable>: View {
+    let choices: [(Value, String)]
+    @Binding var selection: Value
+    var help = ""
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(choices, id: \.0) { item in
+                let value = item.0
+                Button { selection = value } label: {
+                    Text(item.1)
+                        .font(.system(size: 10, weight: selection == value ? .semibold : .regular))
+                        .foregroundStyle(selection == value ? Theme.accent : Theme.label)
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.black.opacity(0.35), in: Capsule())
+        .help(help)
+    }
+}
+
+/// The spectrogram block, switchable in place to the waterfall (remembered between launches).
+struct SpectrogramOrWaterfallBlock: View {
+    let model: SpectrogramModel
+    @AppStorage("jp.nk7.HiResHunter.spectrogramWaterfall") private var waterfall = false
+
+    var body: some View {
+        Group {
+            if waterfall { WaterfallBlock(model: model) } else { SpectrogramBlock(model: model) }
+        }
+        .overlay(alignment: .topTrailing) {
+            TextToggles(choices: [(false, "スペクトログラム"), (true, "ウォーターフォール")], selection: $waterfall,
+                        help: "スペクトログラム（縦が周波数で左へ流れる）と、ウォーターフォール（横が周波数で下へ流れる）を切り替える")
+                .padding(4)
+        }
     }
 }
 

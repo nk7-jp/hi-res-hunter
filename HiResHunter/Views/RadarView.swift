@@ -22,15 +22,25 @@ struct RadarCanvas: View {
 
     /// Ring values from the centre outwards. The spacing is not linear, so loud music,
     /// where the differences matter, gets most of the radius.
-    static let rings: [Float] = [-60, -40, -24, -12, -6, 0, 3]
-    private static let ringPositions: [CGFloat] = [0.16, 0.34, 0.55, 0.73, 0.84, 0.95, 1.0]
+    /// The level at the centre: -60 (default), -40 or -24. A higher centre spreads loud music wider.
+    var center = -60
+    static let centers = [-60, -40, -24]
+    private static let ringSets: [Int: (rings: [Float], positions: [CGFloat])] = [
+        -60: ([-60, -40, -24, -12, -6, 0, 3], [0.16, 0.34, 0.55, 0.73, 0.84, 0.95, 1.0]),
+        -40: ([-40, -30, -20, -12, -6, 0, 3], [0.16, 0.32, 0.5, 0.68, 0.82, 0.95, 1.0]),
+        -24: ([-24, -18, -12, -8, -4, 0, 3], [0.16, 0.32, 0.5, 0.68, 0.82, 0.95, 1.0]),
+    ]
+    private var ringSet: (rings: [Float], positions: [CGFloat]) { Self.ringSets[center] ?? Self.ringSets[-60]! }
+    var rings: [Float] { ringSet.rings }
+    private var ringPositions: [CGFloat] { ringSet.positions }
 
     static let peakColor = Color(red: 0.35, green: 0.8, blue: 0.3)
     static let loudnessColor = Color(red: 1.0, green: 0.62, blue: 0.2)
     static let plrColor = Color(red: 0.45, green: 0.82, blue: 1.0)
 
     /// 0…1 of the radius for a level, piecewise linear between the rings.
-    static func position(_ db: Float) -> CGFloat {
+    func position(_ db: Float) -> CGFloat {
+        let set = ringSet, rings = set.rings, ringPositions = set.positions
         guard db.isFinite else { return ringPositions[0] * 0.5 }
         if db <= rings[0] { return ringPositions[0] * max(0, 1 + CGFloat(db - rings[0]) / 40) }
         for i in 1..<rings.count where db <= rings[i] {
@@ -77,18 +87,18 @@ struct RadarCanvas: View {
         let n = count
         func angle(_ i: Int) -> CGFloat { -.pi / 2 + 2 * .pi * CGFloat(i) / CGFloat(n) }
         func point(_ i: Int, _ db: Float) -> CGPoint {
-            let a = angle(i), r = Self.position(db) * R
+            let a = angle(i), r = position(db) * R
             return CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
         }
         func circle(_ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)) }
 
         // Rings: 0 and +3 in red, the rest grey. Labels sit on the vertical axis.
-        for l in Self.rings {
-            let r = Self.position(l) * R
+        for l in rings {
+            let r = position(l) * R
             let hot = l >= 0
             context.stroke(circle(r), with: .color(hot ? Theme.warning.opacity(0.55) : Color.white.opacity(0.16)),
                            lineWidth: hot ? 1.2 : 1)
-            if (l != 3 || R > 90) && l != Self.rings[0] {
+            if (l != 3 || R > 90) && l != rings[0] {
                 context.draw(Text("\(Int(l))").font(.system(size: 8, design: .monospaced))
                                 .foregroundStyle(hot ? Theme.warning : Theme.label),
                              at: CGPoint(x: c.x, y: c.y - r), anchor: .center)
@@ -104,7 +114,7 @@ struct RadarCanvas: View {
             for i in 0..<n {
                 if let head, i == head { prev = nil; continue }
                 let v = values(i)
-                guard v.isFinite, v > Self.rings[0] - 20 else { prev = nil; continue }
+                guard v.isFinite, v > rings[0] - 20 else { prev = nil; continue }
                 let p = point(i, v)
                 if let q = prev {
                     var step = 0
@@ -139,7 +149,7 @@ struct RadarCanvas: View {
         }
 
         // Centre: integrated loudness.
-        let inner = Self.ringPositions[0] * R * 0.7
+        let inner = ringPositions[0] * R * 0.7
         context.fill(circle(inner), with: .color(Theme.panel))
         if R > 50 {
             context.draw(Text(Format.dB(integrated)).font(.system(size: max(9, inner * 0.55), weight: .semibold, design: .monospaced))
@@ -151,8 +161,8 @@ struct RadarCanvas: View {
             }
         }
 
-        let r60 = Self.position(Self.rings[0]) * R
-        context.draw(Text("\(Int(Self.rings[0]))").font(.system(size: 8, design: .monospaced)).foregroundStyle(Theme.label),
+        let r60 = position(rings[0]) * R
+        context.draw(Text("\(Int(rings[0]))").font(.system(size: 8, design: .monospaced)).foregroundStyle(Theme.label),
                      at: CGPoint(x: c.x, y: c.y - r60), anchor: .center)
 
         // Legend
@@ -198,11 +208,17 @@ struct RadarBlock: View {
     let model: RadarModel
     @AppStorage("radarShowPLR") private var showPLR = true
     @AppStorage("radarShowMomentary") private var showMomentary = false
+    @AppStorage("jp.nk7.HiResHunter.radarCenter") private var center = -60
 
     var body: some View {
         RadarCanvas(peak: model.peak, shortTerm: model.shortTerm, momentary: model.momentary,
                     head: model.head, slotSeconds: 0.1, integrated: model.integrated,
-                    caption: "1周 \(model.revolution / 60) 分", showPLR: showPLR, showMomentary: showMomentary)
+                    caption: "1周 \(model.revolution / 60) 分", showPLR: showPLR, showMomentary: showMomentary,
+                    center: RadarCanvas.centers.contains(center) ? center : -60)
+            .overlay(alignment: .topTrailing) {
+                TextToggles(choices: RadarCanvas.centers.map { ($0, "中心 \($0)") }, selection: $center,
+                            help: "円の中心の値。-40 や -24 にすると、大きい音の差が広がって見やすくなる")
+            }
             .contextMenu {
                 ForEach(RadarModel.revolutionSeconds, id: \.self) { s in
                     Button("1周 \(s / 60) 分") { model.revolution = s }
