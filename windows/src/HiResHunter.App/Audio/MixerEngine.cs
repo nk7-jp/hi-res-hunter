@@ -27,7 +27,7 @@ public sealed class MixerEngine : IDisposable
     private WasapiPlayer? _player;
     private Thread? _clock;
     private volatile bool _clockStop;
-    private VbanReceiver? _receiver;
+    private IDisposable? _receiver;
     private VbanSender? _sender;
     private int _rate = 48000;
     private float[] _mixL = [], _mixR = [], _tmpL = [], _tmpR = [];
@@ -43,7 +43,7 @@ public sealed class MixerEngine : IDisposable
     public int LanLatencyMs { get; set; } = 100;
     /// <summary>VBAN の受け取り・送りの状態（画面に出す）</summary>
     public string? LanStatus { get; private set; }
-    public IReadOnlyList<VbanStream> LanStreams => _receiver?.Streams ?? [];
+    public IReadOnlyList<VbanStream> LanStreams => VbanHub.Streams;
     public string? Error { get; private set; }
     public string OutputName { get; private set; } = "";
     public int SampleRate => _rate;
@@ -156,16 +156,8 @@ public sealed class MixerEngine : IDisposable
     private void StartLan()
     {
         var notes = new List<string>();
-        try
-        {
-            var rx = new VbanReceiver();
-            rx.Packet += OnLanPacket;
-            _receiver = rx;
-        }
-        catch (System.Net.Sockets.SocketException e)
-        {
-            notes.Add($"LAN の受け取り（UDP {Vban.Port}）を開けませんでした。VoiceMeeter の VBAN が同じ番号を使っていませんか？（{e.Message}）");
-        }
+        _receiver = VbanHub.Subscribe(OnLanPacket);
+        if (_receiver == null) notes.Add(VbanHub.Error!);
         if (!string.IsNullOrWhiteSpace(SendTo))
         {
             try

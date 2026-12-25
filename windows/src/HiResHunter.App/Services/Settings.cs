@@ -26,6 +26,12 @@ public sealed class Settings
     public string MixerSendName { get; set; } = "HiResHunter";
     /// <summary>LAN から受け取る音をためる時間（ms）: 音楽 100・動画 30</summary>
     public int MixerLanLatency { get; set; } = 100;
+    /// <summary>「LAN音声」の送り先・名前・受け取る流れ・遅れ・音量</summary>
+    public string LanSendTo { get; set; } = "";
+    public string LanSendName { get; set; } = Environment.MachineName;
+    public string LanStream { get; set; } = "";
+    public int LanLatency { get; set; } = 100;
+    public double LanVolume { get; set; } = 1;
     public double? MiniX { get; set; }
     public double? MiniY { get; set; }
     public double? WindowWidth { get; set; }

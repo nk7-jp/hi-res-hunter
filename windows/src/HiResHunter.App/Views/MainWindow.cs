@@ -42,7 +42,11 @@ public sealed class MainWindow : Window
 
     private readonly ComboBox _devices = new() { MinWidth = 220, MaxWidth = 340 };
     private readonly ComboBox _sources = new() { MinWidth = 150, MaxWidth = 240 };
-    private readonly ToggleButton _send = new() { Content = "LANに送る" };
+    private readonly ToggleButton _send = new() { Content = "解析を共有" };
+    private readonly Button _lanButton = new() { Content = "LAN音声" };
+    private readonly ToggleButton _mixerButton = new() { Content = "ミキサー" };
+    private DashboardLayout _beforeMixer = DashboardLayout.Standard;
+    private readonly LanAudioPanel _lanPanel = new();
     private readonly LanShare _share = new(Environment.MachineName);
     private readonly Dictionary<Guid, RemoteSource> _remotes = [];
     private readonly Lock _remotesLock = new();
@@ -105,9 +109,11 @@ public sealed class MainWindow : Window
         Content = BuildLayout();
         _layouts.SelectedItem = DashboardLayout.Presets.FirstOrDefault(l => l.Name == settings.Layout) ?? DashboardLayout.Standard;
         ApplyLayout((DashboardLayout)_layouts.SelectedItem!);
+        _mixerButton.IsChecked = ReferenceEquals(_layouts.SelectedItem, DashboardLayout.Mixer);
         _layouts.SelectionChanged += (_, _) =>
         {
             if (_layouts.SelectedItem is not DashboardLayout l) return;
+            _mixerButton.IsChecked = l == DashboardLayout.Mixer;
             ApplyLayout(l);
             _settings.Layout = l.Name;
             _settings.Save();
@@ -146,6 +152,7 @@ public sealed class MainWindow : Window
             _capture.Start(settings.DeviceId);
             SetupApps();
             SetupMixer();
+            SetupLanAudio();
         }
         else if (Environment.GetEnvironmentVariable("HIRESHUNTER_DEMO") == "1") { StartDemo(); _mixerView.SetStrips(settings.MixerStrips); }
         else _status.Text = "再生中の音の取り込みは Windows でだけ動きます。";
@@ -160,7 +167,7 @@ public sealed class MainWindow : Window
             _settings.WindowHeight = Height;
             _settings.Save();
             _miniPanel?.Close();
-            if (OperatingSystem.IsWindows()) { _capture?.Dispose(); _sessions?.Dispose(); _mixer?.Dispose(); }
+            if (OperatingSystem.IsWindows()) { _capture?.Dispose(); _sessions?.Dispose(); _mixer?.Dispose(); _lanAudio?.Dispose(); }
             _engine.Dispose();
             _share.Dispose();
         };
@@ -173,8 +180,8 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(reset, "インテグレーテッド、最大値、クリップ数、円形グラフを消す");
         reset.Click += (_, _) => ResetStatistics();
         ToolTip.SetTip(_devices, Explanations.Capture);
-        ToolTip.SetTip(_sources, "このPCの音か、同じ LAN のほかの PC（Hi-Res Hunter を開いていて「LANに送る」がオン）の音かを選ぶ");
-        ToolTip.SetTip(_send, "このPCの解析結果（数値とグラフ）を同じ LAN のほかの PC に送る。音そのものは送らない");
+        ToolTip.SetTip(_sources, "このPCの音か、同じ LAN のほかの PC（Hi-Res Hunter を開いていて「解析を共有」がオン）の音かを選ぶ");
+        ToolTip.SetTip(_send, "このPCの解析結果（数値とグラフ）を同じ LAN のほかの PC に見せる。音そのものは送らない（音は「LAN音声」で）");
         ToolTip.SetTip(_explain, "各ブロックに説明を出す。数値はカーソルを当てるといつでも説明が出る");
         ToolTip.SetTip(_topmost, "このウインドウをいつも手前に出す");
         ToolTip.SetTip(_mini, "いつも手前に出る小さなパネル。ドラッグで動かせて、画面の端に吸い付く");
@@ -188,6 +195,18 @@ public sealed class MainWindow : Window
         left.Children.Add(new TextBlock { Text = "表示する音", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
         left.Children.Add(_sources);
         left.Children.Add(_send);
+        left.Children.Add(_lanButton);
+        left.Children.Add(_mixerButton);
+        ToolTip.SetTip(_mixerButton, "ミキサーの画面にする（もう一度押すと元の画面に戻る）。入力を何本か混ぜて、音量・EQ・コンプをかけて流す");
+        _mixerButton.IsCheckedChanged += (_, _) =>
+        {
+            bool on = _mixerButton.IsChecked == true;
+            if (on == (ReferenceEquals(_layouts.SelectedItem, DashboardLayout.Mixer))) return;
+            if (on) _beforeMixer = _layouts.SelectedItem as DashboardLayout ?? DashboardLayout.Standard;
+            _layouts.SelectedItem = on ? DashboardLayout.Mixer : _beforeMixer == DashboardLayout.Mixer ? DashboardLayout.Standard : _beforeMixer;
+        };
+        ToolTip.SetTip(_lanButton, "このPCの音を LAN で別の PC へ送る・LAN の音を受け取って鳴らす（VBAN。Mac 版や VoiceMeeter と互換）");
+        _lanButton.Flyout = new Flyout { Content = _lanPanel, Placement = PlacementMode.BottomEdgeAlignedLeft };
         left.Children.Add(new Border { Width = 12 });
         left.Children.Add(new TextBlock { Text = "画面", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
         left.Children.Add(_layouts);
@@ -279,6 +298,109 @@ public sealed class MainWindow : Window
             _apps.Refresh();
         };
         _appsTimer.Start();
+    }
+
+    // MARK: LAN音声
+
+    private LanAudio? _lanAudio;
+    private readonly DispatcherTimer _lanTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+
+    private void SetupLanAudio()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var lan = _lanAudio = new LanAudio { Selected = _settings.LanStream, Volume = (float)_settings.LanVolume };
+        var p = _lanPanel;
+        p.SendTo.Text = _settings.LanSendTo;
+        p.SendName.Text = _settings.LanSendName;
+        p.Latency.SelectedIndex = _settings.LanLatency <= 50 ? 1 : 0;
+        p.Volume.Value = _settings.LanVolume;
+        void Save()
+        {
+            _settings.LanSendTo = p.SendTo.Text?.Trim() ?? "";
+            _settings.LanSendName = p.SendName.Text?.Trim() ?? "";
+            _settings.LanLatency = p.Latency.SelectedIndex == 1 ? 30 : 100;
+            _settings.Save();
+        }
+        void StartSend()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            lan.StartSending(_settings.DeviceId, _settings.LanSendTo, _settings.LanSendName);
+            p.SendStatus.Text = lan.SendStatus;
+            if (!lan.IsSending) p.Send.IsChecked = false;
+            ShowLanState();
+        }
+        void StartReceive()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            lan.StartReceiving(_settings.LanLatency);
+            if (!lan.IsReceiving) p.Receive.IsChecked = false;
+            ShowLanState();
+        }
+        p.Send.IsCheckedChanged += (_, _) =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            Save();
+            if (p.Send.IsChecked == true) { if (!lan.IsSending) StartSend(); }
+            else { lan.StopSending(); p.SendStatus.Text = ""; ShowLanState(); }
+        };
+        void ApplySend() { if (!OperatingSystem.IsWindows()) return; Save(); if (lan.IsSending) StartSend(); }
+        p.SendTo.LostFocus += (_, _) => ApplySend();
+        p.SendName.LostFocus += (_, _) => ApplySend();
+        p.SendTo.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) ApplySend(); };
+        p.SendName.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) ApplySend(); };
+        // 取り込む出力を変えたら、送る音もそれに合わせる
+        _devices.SelectionChanged += (_, _) => Dispatcher.UIThread.Post(() => { if (OperatingSystem.IsWindows() && lan.IsSending) StartSend(); });
+        p.Receive.IsCheckedChanged += (_, _) =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            if (p.Receive.IsChecked == true) { if (!lan.IsReceiving) StartReceive(); }
+            else { lan.StopReceiving(); ShowLanState(); }
+        };
+        p.Latency.SelectionChanged += (_, _) => { if (!OperatingSystem.IsWindows()) return; Save(); if (lan.IsReceiving) StartReceive(); };
+        p.Volume.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != Avalonia.Controls.Primitives.RangeBase.ValueProperty) return;
+            lan.Volume = (float)p.Volume.Value;
+            _settings.LanVolume = p.Volume.Value;
+            _settingsDirty = true;
+        };
+        p.Streams.SelectionChanged += (_, _) =>
+        {
+            if (p.Streams.SelectedItem is not VbanStreamItem item || item.Id == lan.Selected) return;
+            lan.Selected = item.Id;
+            _settings.LanStream = item.Id;
+            _settings.Save();
+        };
+        _lanTimer.Tick += (_, _) =>
+        {
+            if (!OperatingSystem.IsWindows() || !lan.IsReceiving) return;
+            var items = VbanHub.Streams.Select(s => new VbanStreamItem(LanAudio.Id(s), s.Describe())).ToList();
+            if (lan.Selected != "" && items.All(i => i.Id != lan.Selected)) items.Insert(0, new VbanStreamItem(lan.Selected, lan.Selected + "（届いていません）"));
+            var current = p.Streams.ItemsSource as List<VbanStreamItem>;
+            if (current == null || !current.SequenceEqual(items)) p.Streams.ItemsSource = items;
+            p.Streams.SelectedItem = items.FirstOrDefault(i => i.Id == lan.Selected);
+            if (_settings.LanStream != lan.Selected) { _settings.LanStream = lan.Selected; _settingsDirty = true; }
+            p.Meter.Level = lan.TakePeak();
+            p.Meter.InvalidateVisual();
+            p.ReceiveStatus.Text = lan.ReceiveError
+                ?? (items.Count == 0 ? "LAN から届いていません。送る側の宛先がこのPCの IP になっているか、ファイアウォールで止められていないか確かめてください。"
+                : !lan.Arriving ? "選んだ流れが届いていません。"
+                : lan.SourceRate is { } r && r != lan.OutputRate ? $"{r / 1000.0:0.0##} kHz を {lan.OutputRate / 1000.0:0.0##} kHz に変換して再生中（送る側と出力の周波数をそろえると変換しません）"
+                : "再生中");
+        };
+        _lanTimer.Start();
+    }
+
+    private void ShowLanState()
+    {
+        if (!OperatingSystem.IsWindows() || _lanAudio is not { } lan) return;
+        _lanButton.Content = lan.IsSending || lan.IsReceiving ? "LAN音声 ●" : "LAN音声";
+        _lanPanel.ReceiveStatus.Text = lan.ReceiveError ?? (lan.IsReceiving ? "受け取りを待っています…" : "");
+    }
+
+    private sealed record VbanStreamItem(string Id, string Label)
+    {
+        public override string ToString() => Label;
     }
 
     // MARK: ミキサー

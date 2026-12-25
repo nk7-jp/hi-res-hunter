@@ -99,3 +99,55 @@ public sealed class VbanSender : IDisposable
 
     public void Dispose() => _socket.Dispose();
 }
+
+/// <summary>
+/// UDP 6980 番は 1 つのアプリで 1 回しか開けないので、ミキサーと「LAN音声」で 1 つの受け取りを共有する。
+/// 使う側が <see cref="Subscribe"/> している間だけ開いている。
+/// </summary>
+public static class VbanHub
+{
+    private static readonly Lock Gate = new();
+    private static VbanReceiver? _receiver;
+    private static int _users;
+
+    public static string? Error { get; private set; }
+    public static IReadOnlyList<VbanStream> Streams { get { lock (Gate) return _receiver?.Streams ?? []; } }
+
+    /// <summary>届いたパケットを受け取る。開けなければ null（理由は <see cref="Error"/>）。返したものを Dispose すると外れる。</summary>
+    public static IDisposable? Subscribe(Action<byte[], Vban.Header, string> onPacket)
+    {
+        lock (Gate)
+        {
+            if (_receiver == null)
+            {
+                try { _receiver = new VbanReceiver(); Error = null; }
+                catch (SocketException e)
+                {
+                    Error = $"LAN の受け取り（UDP {Vban.Port}）を開けませんでした。VoiceMeeter の VBAN がオンになっていませんか？（{e.Message}）";
+                    return null;
+                }
+            }
+            _users++;
+            _receiver.Packet += onPacket;
+            return new Subscription(onPacket);
+        }
+    }
+
+    private sealed class Subscription(Action<byte[], Vban.Header, string> onPacket) : IDisposable
+    {
+        private bool _done;
+
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                if (_done || _receiver == null) return;
+                _done = true;
+                _receiver.Packet -= onPacket;
+                if (--_users > 0) return;
+                _receiver.Dispose();
+                _receiver = null;
+            }
+        }
+    }
+}
