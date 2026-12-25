@@ -2,9 +2,9 @@ name: Windows版
 on:
   push:
     branches: [main]
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "HiResHunter/**", "project.yml", ".github/workflows/windows.yml"]
   pull_request:
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "HiResHunter/**", "project.yml", ".github/workflows/windows.yml"]
 permissions:
   contents: read
 env:
@@ -35,10 +35,27 @@ jobs:
           ./packaging/make-msix.ps1 -Publish store -Version $v -Out HiResHunter.msix
       - uses: actions/upload-artifact@v7
         with: { name: HiResHunter-Store, path: windows/HiResHunter.msix, if-no-files-found: error }
+  # Mac 版（署名なし）。版の番号は Windows 版にそろえる
+  mac:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: |
+          v="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' windows/src/HiResHunter.App/HiResHunter.App.csproj)"
+          xcodebuild -project HiResHunter.xcodeproj -scheme HiResHunter -configuration Release -derivedDataPath build \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= MARKETING_VERSION="$v" build
+          ditto -c -k --keepParent "build/Build/Products/Release/Hi-Res Hunter.app" HiResHunter-mac.zip
+      - uses: actions/upload-artifact@v7
+        with: { name: HiResHunter-Mac, path: HiResHunter-mac.zip, if-no-files-found: error }
   # main に入った版の Release がまだなければ公開する。使っているアプリはこれを見て更新を知らせる
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: windows
+    needs: [windows, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -46,13 +63,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { name: HiResHunter-Windows, path: windows/dist }
+      - uses: actions/download-artifact@v8
+        with: { name: HiResHunter-Mac, path: windows/dist }
       - run: |
           tag="v$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/HiResHunter.App/HiResHunter.App.csproj)"
           if gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' | grep -qxF "$tag"; then
             echo "$tag は公開済み"
           else
             packaging/write-manifest.sh "${tag#v}" dist/HiResHunter.exe
-            gh release create "$tag" dist/HiResHunter.exe dist/HiResHunter.exe.json --target "$GITHUB_SHA" --title "Windows版 $tag" --generate-notes
+            gh release create "$tag" dist/HiResHunter.exe dist/HiResHunter.exe.json --target "$GITHUB_SHA" --title "Hi-Res Hunter $tag" --generate-notes
           fi
+          # Mac 版は版の番号が同じでも毎回差し替える。nk7.jp からは releases/latest/download/HiResHunter-mac.zip で最新を指す
+          gh release upload "$tag" dist/HiResHunter-mac.zip --clobber
         env:
           GH_TOKEN: ${{ github.token }}
