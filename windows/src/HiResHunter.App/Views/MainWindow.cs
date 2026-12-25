@@ -30,6 +30,10 @@ public sealed class MainWindow : Window
     private readonly LevelView _level = new();
     private readonly LoudnessView _loudness = new();
     private readonly StereoView _stereo = new();
+    private readonly AppMixerView _apps = new();
+    private AppSessions? _sessions;
+    private readonly DispatcherTimer _appsTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private int _appsTick;
     private readonly Dictionary<BlockKind, BlockPanel> _blocks = [];
     private readonly Grid _grid = new();
 
@@ -82,6 +86,7 @@ public sealed class MainWindow : Window
                  {
                      (BlockKind.Spectrum, _spectrum), (BlockKind.Spectrogram, _spectrogram), (BlockKind.Radar, _radar),
                      (BlockKind.Level, _level), (BlockKind.Loudness, _loudness), (BlockKind.Stereo, _stereo),
+                     (BlockKind.Apps, _apps),
                  })
             _blocks[kind] = new BlockPanel(kind, view);
         _spectrum.ContextMenu = ScaleMenu();
@@ -132,8 +137,11 @@ public sealed class MainWindow : Window
                 _settings.Save();
                 _userStopped = false;
                 _capture.Start(d.Id);
+                _sessions?.SetDevice(d.Id);
+                if (_sessions != null) _apps.SetApps(_sessions.Apps, _sessions.DeviceName);
             };
             _capture.Start(settings.DeviceId);
+            SetupApps();
         }
         else if (Environment.GetEnvironmentVariable("HIRESHUNTER_DEMO") == "1") StartDemo();
         else _status.Text = "再生中の音の取り込みは Windows でだけ動きます。";
@@ -148,7 +156,7 @@ public sealed class MainWindow : Window
             _settings.WindowHeight = Height;
             _settings.Save();
             _miniPanel?.Close();
-            if (OperatingSystem.IsWindows()) _capture?.Dispose();
+            if (OperatingSystem.IsWindows()) { _capture?.Dispose(); _sessions?.Dispose(); }
             _engine.Dispose();
             _share.Dispose();
         };
@@ -243,6 +251,27 @@ public sealed class MainWindow : Window
         _radar.Integrated = f.Loudness.Integrated;
         foreach (var b in _blocks.Values) if (b.IsVisible && b.Content is LevelView or LoudnessView or RadarView) b.Content.InvalidateVisual();
         _miniPanel?.Update(f, rate);
+    }
+
+    // MARK: アプリごとの音量
+
+    private void SetupApps()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        _sessions = new AppSessions();
+        _sessions.SetDevice(_settings.DeviceId);
+        _apps.SetApps(_sessions.Apps, _sessions.DeviceName);
+        _apps.VolumeChanged += (a, v) => { if (OperatingSystem.IsWindows()) _sessions.SetVolume(a, v); };
+        _apps.MuteChanged += (a, m) => { if (OperatingSystem.IsWindows()) _sessions.SetMute(a, m); };
+        _appsTimer.Tick += (_, _) =>
+        {
+            if (!OperatingSystem.IsWindows() || !_blocks[BlockKind.Apps].IsVisible) return;
+            // 10 回に 1 回（1 秒ごと）アプリの増減を読み直し、ほかはメーターだけ
+            if (++_appsTick % 10 == 0 && _sessions.Refresh()) _apps.SetApps(_sessions.Apps, _sessions.DeviceName);
+            else _sessions.Update();
+            _apps.Refresh();
+        };
+        _appsTimer.Start();
     }
 
     // MARK: LAN の共有
