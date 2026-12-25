@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>HiResHunter</AssemblyName>
     <RootNamespace>HiResHunter.App</RootNamespace>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <UpdateFeed Condition="'$(UpdateFeed)' == ''">https://github.com/nk7-jp/hi-res-hunter/releases/</UpdateFeed>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>

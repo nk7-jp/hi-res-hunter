@@ -107,6 +107,26 @@ final class AnalysisEngine {
     private(set) var state: State = .stopped
     private(set) var sampleRate: Double = 48_000
 
+    /// Another PC on the LAN whose analysis can be shown instead of this Mac's.
+    struct RemoteSource: Identifiable, Equatable {
+        var id: String      // sender id, hex
+        var name: String
+        var sampleRate: Double
+        var format: String
+    }
+
+    /// PCs seen on the LAN in the last few seconds.
+    private(set) var remotes: [RemoteSource] = []
+    /// The PC being shown; nil shows this Mac.
+    private(set) var viewing: RemoteSource?
+    /// Whether this Mac's analysis is shared on the LAN (remembered).
+    var shareSending: Bool = UserDefaults.standard.object(forKey: "jp.nk7.HiResHunter.shareSend") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(shareSending, forKey: "jp.nk7.HiResHunter.shareSend")
+            share.sending = shareSending
+        }
+    }
+
     let spectrumModel = SpectrumModel()
     let spectrogramModel = SpectrogramModel()
     let radarModel = RadarModel()
@@ -139,6 +159,12 @@ final class AnalysisEngine {
     @ObservationIgnored private var rateListener: (AudioObjectID, AudioObjectPropertyListenerBlock)?
     /// How many views show each image. Building an image nobody shows costs a few % of CPU.
     @ObservationIgnored private let viewers = ViewerCount()
+    @ObservationIgnored private let share = LanShare(name: Host.current().localizedName ?? "Mac")
+    /// Last packet time per sender, touched only on `queue`.
+    @ObservationIgnored private var remoteSeen: [String: (source: RemoteSource, time: Date)] = [:]
+    /// Sender being shown, touched only on `queue`.
+    @ObservationIgnored private var viewingID: String?
+    @ObservationIgnored private var remoteTimer: Timer?
 
     enum ImageKind { case spectrogram, waterfall }
 
@@ -148,6 +174,10 @@ final class AnalysisEngine {
     }
 
     init() {
+        share.sending = shareSending
+        share.onPacket = { [weak self] p in self?.queue.async { self?.received(p) } }
+        share.start()
+        remoteTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refreshRemotes() }
         listenForOutputDeviceChanges()
         updateColorSpace()
         screenObserver = NotificationCenter.default.addObserver(
@@ -237,7 +267,7 @@ final class AnalysisEngine {
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         self.timer = timer
-        sampleRate = rate
+        if viewing == nil { sampleRate = rate }
         state = .running
     }
 
@@ -294,6 +324,21 @@ final class AnalysisEngine {
         // Analysis runs every ~16 ms. Graphs refresh every 2nd tick (~30 fps),
         // numeric readouts every 6th tick (~10 fps).
         tickCount += 1
+        if tickCount % 4 == 0 {
+            share.send(sampleRate: spectrum.sampleRate, spectrum: mags, points: stereo.points, scopeGain: stereo.scopeGain)
+        }
+        if tickCount % 6 == 0 {
+            let slot = radarPeak > 0 ? 20 * log10(radarPeak) : -Float.infinity
+            share.send(ShareProtocol.Numbers(sampleRate: spectrum.sampleRate,
+                                             format: String(format: "%g kHz・32 bit float・ステレオ", spectrum.sampleRate / 1000),
+                                             left: levels.left, right: levels.right, loudness: loudness.values,
+                                             stereo: stereo.values, slotPeakDb: slot))
+        }
+        // While another PC is shown, its packets drive the views instead.
+        if viewingID != nil {
+            if tickCount % 6 == 0 { radarPeak = 0 }
+            return
+        }
         let publishGraphs = tickCount % 2 == 0
         let publishNumbers = tickCount % 6 == 0
         guard publishGraphs || publishNumbers else { return }
@@ -334,6 +379,83 @@ final class AnalysisEngine {
                 radarModel.push(momentary: loud.momentary, shortTerm: loud.shortTerm, peak: slotPeak, steps: 1)
                 radarModel.integrated = loud.integrated
                 stereoModel.values = stereoValues
+            }
+        }
+    }
+
+    // MARK: - LAN sharing
+
+    /// Shows another PC's analysis (nil: this Mac). History (spectrogram, radar, peak hold) starts over.
+    func view(_ source: RemoteSource?) {
+        viewing = source
+        radarModel.reset()
+        waveformModel.left = []
+        waveformModel.right = []
+        if let source { sampleRate = source.sampleRate } else { sampleRate = tap.sampleRate }
+        queue.async { [self] in
+            viewingID = source?.id
+            spectrogram.clear()
+            waterfall.clear()
+            peakHold = []
+        }
+    }
+
+    private func refreshRemotes() {
+        queue.async { [self] in
+            let now = Date()
+            remoteSeen = remoteSeen.filter { now.timeIntervalSince($0.value.time) < 5 }
+            let list = remoteSeen.values.map(\.source).sorted { $0.name < $1.name }
+            DispatchQueue.main.async { [self] in
+                if list != remotes { remotes = list }
+            }
+        }
+    }
+
+    /// On `queue`: a packet from another PC.
+    private func received(_ p: ShareProtocol.Packet) {
+        let id = p.sender.map { String(format: "%02x", $0) }.joined()
+        var source = remoteSeen[id]?.source ?? RemoteSource(id: id, name: p.name, sampleRate: 48_000, format: "")
+        source.name = p.name
+        if let n = p.numbers { source.sampleRate = n.sampleRate; source.format = n.format }
+        if let g = p.graph { source.sampleRate = g.sampleRate }
+        remoteSeen[id] = (source, Date())
+        guard id == viewingID else { return }
+
+        if let g = p.graph {
+            let mags = g.spectrum
+            if peakHold.count != mags.count {
+                peakHold = mags
+            } else {
+                for i in mags.indices { peakHold[i] = max(mags[i], peakHold[i] - 1) } // packets come at ~15 fps
+            }
+            spectrogram.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
+            waterfall.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
+            let peak = peakHold
+            let image = viewers.isViewed(.spectrogram) ? makeImage(spectrogram) : nil
+            let waterfallImage = viewers.isViewed(.waterfall) ? makeImage(waterfall) : nil
+            DispatchQueue.main.async { [self] in
+                guard viewing?.id == id else { return }
+                spectrumModel.spectrum = mags
+                spectrumModel.peak = peak
+                if spectrumModel.sampleRate != g.sampleRate { spectrumModel.sampleRate = g.sampleRate }
+                if spectrumModel.fftSize != g.fftSize { spectrumModel.fftSize = g.fftSize }
+                if let image { spectrogramModel.image = image }
+                if let waterfallImage { spectrogramModel.waterfall = waterfallImage }
+                if spectrogramModel.sampleRate != g.sampleRate { spectrogramModel.sampleRate = g.sampleRate }
+                stereoModel.points = g.points
+                stereoModel.gain = g.scopeGain
+            }
+        }
+        if let n = p.numbers {
+            DispatchQueue.main.async { [self] in
+                guard viewing?.id == id else { return }
+                if sampleRate != n.sampleRate { sampleRate = n.sampleRate }
+                meterModel.left = n.left
+                meterModel.right = n.right
+                meterModel.loudness = n.loudness
+                radarModel.push(momentary: n.loudness.momentary, shortTerm: n.loudness.shortTerm, peak: n.slotPeakDb, steps: 1)
+                radarModel.integrated = n.loudness.integrated
+                stereoModel.values = n.stereo
             }
         }
     }
