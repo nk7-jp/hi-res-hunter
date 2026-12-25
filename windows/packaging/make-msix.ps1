@@ -4,10 +4,10 @@ param(
   [Parameter(Mandatory)] [string] $Publish,
   [Parameter(Mandatory)] [string] $Version,
   [Parameter(Mandatory)] [string] $Out,
-  # Partner Center の「製品 ID」に出る値。未設定なら仮の値（ストアには出せない、作れるかの確認用）
-  [string] $IdentityName = $(if ($env:MSIX_IDENTITY_NAME) { $env:MSIX_IDENTITY_NAME } else { "NK7.HiResHunter" }),
-  [string] $Publisher = $(if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { "CN=NK7" }),
-  [string] $PublisherDisplayName = $(if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $env:MSIX_PUBLISHER_DISPLAY_NAME } else { "NK7" })
+  # Partner Center の「製品 ID」に出る値（Hi-Res Hunter、Store ID 9NL3HMGVQ9K1）。秘密ではない
+  [string] $IdentityName = "NK7.jp.Hi-ResHunter",
+  [string] $Publisher = "CN=C8C5540A-C5AB-400D-A0D1-D16962F27E8B",
+  [string] $PublisherDisplayName = "NK7.jp"
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
