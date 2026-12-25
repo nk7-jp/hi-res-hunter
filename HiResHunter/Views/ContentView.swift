@@ -12,6 +12,8 @@ struct ContentView: View {
     @AppStorage("jp.nk7.HiResHunter.mode") private var mode = Mode.realtime
     @State private var renaming = false
     @State private var newName = ""
+    @State private var showLan = false
+    @Environment(LanAudio.self) private var lan
 
     var body: some View {
         VStack(spacing: 8) {
@@ -84,6 +86,17 @@ struct ContentView: View {
                 scaleControls
                 layoutControls(compact: compact)
             }
+
+            Button {
+                showLan.toggle()
+            } label: {
+                // Icon only, so the header still fits with labels at the usual window width.
+                Label("LAN音声", systemImage: lan.isSending || lan.isReceiving ? "dot.radiowaves.left.and.right" : "network")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(lan.isSending || lan.isReceiving ? Theme.accent : Color.primary)
+            }
+            .help("このMacの音をLANで別のPCへ送る・LANの音を受け取って鳴らす（VBAN）")
+            .popover(isPresented: $showLan, arrowEdge: .bottom) { LanAudioView().environment(lan) }
 
             Toggle(isOn: $explain) {
                 headerLabel("説明", "questionmark.circle", compact)
