@@ -48,7 +48,7 @@ public sealed class RemoteSource(Guid id, string name) : IGraphSource
                 if (f.PeakHold.Length != g.Spectrum.Length) f.PeakHold = (float[])g.Spectrum.Clone();
                 else for (int i = 0; i < g.Spectrum.Length; i++) f.PeakHold[i] = Math.Max(g.Spectrum[i], f.PeakHold[i] - 2f); // 15 fps で約 30 dB/s
                 _spectrogram.Scale = Scale;
-                _spectrogram.Add(g.Spectrum, g.Spectrum.Length, g.SampleRate, g.FftSize);
+                for (int i = 0; i < 4; i++) _spectrogram.Add(g.Spectrum, g.Spectrum.Length, g.SampleRate, g.FftSize); // one packet = 4 local ticks
                 f.Spectrogram = _spectrogram.Pixels;
                 f.SpectrogramWidth = _spectrogram.Width;
                 f.SpectrogramHeight = _spectrogram.Height;

@@ -150,6 +150,8 @@ final class AnalysisEngine {
     @ObservationIgnored private var bufL: [Float] = []
     @ObservationIgnored private var bufR: [Float] = []
     @ObservationIgnored private var tickCount = 0
+    /// When the tap last delivered audio. Touched only on `queue`.
+    @ObservationIgnored private var lastAudio = Date()
     /// Highest true peak since the last radar slot (linear). Touched only on `queue`.
     @ObservationIgnored private var radarPeak: Float = 0
     /// Color space of the spectrogram image. Matching the display's own space lets
@@ -302,7 +304,16 @@ final class AnalysisEngine {
     private func tick() {
         guard let spectrum, let levels, let loudness, let stereo else { return }
         fifo.drain(into: &bufL, &bufR)
-        guard !bufL.isEmpty else { return }
+        if bufL.isEmpty {
+            // With nothing playing the tap delivers nothing. Keep going on silence after a short
+            // gap, so meters fall, the radar keeps turning and the LAN share keeps this Mac listed.
+            guard Date().timeIntervalSince(lastAudio) > 0.12 else { return }
+            let n = Int(spectrum.sampleRate * 0.016)
+            bufL = [Float](repeating: 0, count: n)
+            bufR = bufL
+        } else {
+            lastAudio = Date()
+        }
 
         levels.process(left: bufL, right: bufR)
         radarPeak = max(radarPeak, levels.left.truePeak, levels.right.truePeak)
@@ -311,15 +322,20 @@ final class AnalysisEngine {
         spectrum.push(left: bufL, right: bufR)
 
         let mags = spectrum.magnitudes()
-        if peakHold.count != mags.count {
+        // While another PC is shown, its packets own the peak hold and the spectrogram.
+        let showingLocal = viewingID == nil
+        if !showingLocal {
+        } else if peakHold.count != mags.count {
             peakHold = mags
         } else {
             for i in mags.indices {
                 peakHold[i] = max(mags[i], peakHold[i] - 0.5) // ~30 dB/s fall
             }
         }
-        spectrogram.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
-        waterfall.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
+        if showingLocal {
+            spectrogram.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
+            waterfall.add(column: mags, sampleRate: spectrum.sampleRate, fftSize: spectrum.size)
+        }
 
         // Analysis runs every ~16 ms. Graphs refresh every 2nd tick (~30 fps),
         // numeric readouts every 6th tick (~10 fps).
@@ -428,8 +444,11 @@ final class AnalysisEngine {
             } else {
                 for i in mags.indices { peakHold[i] = max(mags[i], peakHold[i] - 1) } // packets come at ~15 fps
             }
-            spectrogram.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
-            waterfall.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
+            // A graph packet stands for 4 local ticks, so add it 4 times to scroll at the same speed.
+            for _ in 0..<4 {
+                spectrogram.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
+                waterfall.add(column: mags, sampleRate: g.sampleRate, fftSize: g.fftSize)
+            }
             let peak = peakHold
             let image = viewers.isViewed(.spectrogram) ? makeImage(spectrogram) : nil
             let waterfallImage = viewers.isViewed(.waterfall) ? makeImage(waterfall) : nil
