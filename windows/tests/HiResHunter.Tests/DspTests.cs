@@ -221,3 +221,93 @@ public class CaptureTests
         Assert.Contains(DashboardLayout.Standard.Blocks, b => b.Kind == BlockKind.Radar);
     }
 }
+
+public class MixerTests
+{
+    private static float[] Sine(double f, double amp, double rate, int n) =>
+        Enumerable.Range(0, n).Select(i => (float)(amp * Math.Sin(2 * Math.PI * f * i / rate))).ToArray();
+
+    private static double Rms(float[] a, int from) => Math.Sqrt(a.Skip(from).Select(x => (double)x * x).Average());
+
+    [Fact]
+    public void GainAndMute()
+    {
+        var s = new StripSettings { GainDb = -6 };
+        var p = new StripProcessor(48000, s);
+        var l = Sine(1000, 1, 48000, 4800); var r = (float[])l.Clone();
+        p.Process(l, r);
+        Assert.InRange(p.Peak, 0.49, 0.51);
+        s.Mute = true;
+        p.Process(l, r);
+        Assert.Equal(0, p.Peak);
+    }
+
+    [Theory]
+    [InlineData(30, 1)]    // low shelf, well below 100 Hz
+    [InlineData(1000, 2)]  // mid
+    [InlineData(16000, 3)] // high shelf, well above 8 kHz
+    public void EqBoostsItsBand(double freq, int band)
+    {
+        var s = new StripSettings();
+        if (band == 1) s.LowDb = 6; else if (band == 2) s.MidDb = 6; else s.HighDb = 6;
+        var p = new StripProcessor(48000, s);
+        var l = Sine(freq, 0.1, 48000, 48000); var r = (float[])l.Clone();
+        double before = Rms(l, 24000);
+        p.Process(l, r);
+        double gainDb = 20 * Math.Log10(Rms(l, 24000) / before);
+        Assert.InRange(gainDb, band == 2 ? 5.5 : 4.5, 6.5);
+    }
+
+    [Fact]
+    public void EqLeavesOtherBandsMostlyAlone()
+    {
+        var s = new StripSettings { HighDb = 12 };
+        var p = new StripProcessor(48000, s);
+        var l = Sine(100, 0.1, 48000, 48000); var r = (float[])l.Clone();
+        double before = Rms(l, 24000);
+        p.Process(l, r);
+        Assert.InRange(20 * Math.Log10(Rms(l, 24000) / before), -0.5, 0.5);
+    }
+
+    [Fact]
+    public void CompressorReducesLoudPartsByRatio()
+    {
+        var s = new StripSettings { Compressor = true, ThresholdDb = -20, Ratio = 4 };
+        var p = new StripProcessor(48000, s);
+        var l = Sine(1000, 1, 48000, 48000); var r = (float[])l.Clone(); // 0 dBFS = 20 dB over
+        p.Process(l, r);
+        // 20 dB over at 4:1 → 15 dB down (the detector follows the peaks, so allow some slack)
+        Assert.InRange(20 * Math.Log10(l.Skip(40000).Max(Math.Abs)), -16.5, -13.5);
+        Assert.InRange(p.GainReductionDb, -16.5, -13.5);
+    }
+
+    [Fact]
+    public void DriftBufferPassesAudioAndAbsorbsClockDifference()
+    {
+        var buf = new DriftBuffer(2400);
+        var outL = new float[480]; var outR = new float[480];
+        var input = Sine(440, 0.5, 48000, 480 * 1000);
+        int written = 0;
+        // 入力が 0.2 % 速い時計で届く
+        for (int block = 0; block < 900; block++)
+        {
+            int n = block % 5 == 0 ? 481 : 480;
+            buf.Write(input.AsSpan(written, n), input.AsSpan(written, n));
+            written += n;
+            buf.Read(outL, outR);
+        }
+        Assert.InRange(buf.Fill, 1200, 4800);
+        Assert.True(buf.Ratio > 1);
+        Assert.InRange(outL.Max(), 0.45, 0.51);
+    }
+
+    [Fact]
+    public void DriftBufferOutputsSilenceUntilFilled()
+    {
+        var buf = new DriftBuffer(2400);
+        buf.Write(new float[100], new float[100]);
+        var l = new float[64]; Array.Fill(l, 1f); var r = new float[64];
+        buf.Read(l, r);
+        Assert.All(l, x => Assert.Equal(0, x));
+    }
+}

@@ -31,6 +31,9 @@ public sealed class MainWindow : Window
     private readonly LoudnessView _loudness = new();
     private readonly StereoView _stereo = new();
     private readonly AppMixerView _apps = new();
+    private readonly MixerView _mixerView = new();
+    private MixerEngine? _mixer;
+    private bool _settingsDirty;
     private AppSessions? _sessions;
     private readonly DispatcherTimer _appsTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private int _appsTick;
@@ -86,7 +89,7 @@ public sealed class MainWindow : Window
                  {
                      (BlockKind.Spectrum, _spectrum), (BlockKind.Spectrogram, _spectrogram), (BlockKind.Radar, _radar),
                      (BlockKind.Level, _level), (BlockKind.Loudness, _loudness), (BlockKind.Stereo, _stereo),
-                     (BlockKind.Apps, _apps),
+                     (BlockKind.Apps, _apps), (BlockKind.Mixer, _mixerView),
                  })
             _blocks[kind] = new BlockPanel(kind, view);
         _spectrum.ContextMenu = ScaleMenu();
@@ -142,8 +145,9 @@ public sealed class MainWindow : Window
             };
             _capture.Start(settings.DeviceId);
             SetupApps();
+            SetupMixer();
         }
-        else if (Environment.GetEnvironmentVariable("HIRESHUNTER_DEMO") == "1") StartDemo();
+        else if (Environment.GetEnvironmentVariable("HIRESHUNTER_DEMO") == "1") { StartDemo(); _mixerView.SetStrips(settings.MixerStrips); }
         else _status.Text = "再生中の音の取り込みは Windows でだけ動きます。";
         _startStop.Click += (_, _) => ToggleCapture();
         _updateNow.Click += async (_, _) => await UpdateNowAsync();
@@ -156,7 +160,7 @@ public sealed class MainWindow : Window
             _settings.WindowHeight = Height;
             _settings.Save();
             _miniPanel?.Close();
-            if (OperatingSystem.IsWindows()) { _capture?.Dispose(); _sessions?.Dispose(); }
+            if (OperatingSystem.IsWindows()) { _capture?.Dispose(); _sessions?.Dispose(); _mixer?.Dispose(); }
             _engine.Dispose();
             _share.Dispose();
         };
@@ -265,13 +269,89 @@ public sealed class MainWindow : Window
         _apps.MuteChanged += (a, m) => { if (OperatingSystem.IsWindows()) _sessions.SetMute(a, m); };
         _appsTimer.Tick += (_, _) =>
         {
-            if (!OperatingSystem.IsWindows() || !_blocks[BlockKind.Apps].IsVisible) return;
+            if (!OperatingSystem.IsWindows()) return;
+            if (_mixer != null && _blocks[BlockKind.Mixer].IsVisible) _mixerView.Refresh(_mixer.StripState, _mixer.MasterPeak);
+            if (_settingsDirty && _appsTick % 10 == 0) { _settingsDirty = false; _settings.Save(); }
+            if (!_blocks[BlockKind.Apps].IsVisible) { _appsTick++; return; }
             // 10 回に 1 回（1 秒ごと）アプリの増減を読み直し、ほかはメーターだけ
             if (++_appsTick % 10 == 0 && _sessions.Refresh()) _apps.SetApps(_sessions.Apps, _sessions.DeviceName);
             else _sessions.Update();
             _apps.Refresh();
         };
         _appsTimer.Start();
+    }
+
+    // MARK: ミキサー
+
+    private void SetupMixer()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var mixer = _mixer = new MixerEngine();
+        void LoadLists()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            try
+            {
+                var outs = mixer.Outputs();
+                _mixerView.Output.ItemsSource = outs;
+                _mixerView.Output.SelectedItem = outs.FirstOrDefault(o => o.Id == _settings.MixerOutputId);
+                _mixerView.AddInput.ItemsSource = mixer.Inputs();
+            }
+            catch (Exception e) { _mixerView.Status.Text = "デバイスの一覧を読めませんでした: " + e.Message; }
+        }
+        void ShowState()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            _mixerView.StartStop.Content = mixer.IsRunning ? "停止" : "開始";
+            _mixerView.Status.Text = mixer.Error ?? (mixer.IsRunning ? $"{mixer.OutputName} へ流しています（{mixer.SampleRate / 1000.0:0.0##} kHz）" : "停止中");
+            _mixerView.Status.Foreground = mixer.Error != null ? Palette.Warning : Palette.Label;
+        }
+        void Start()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            if (_settings.MixerOutputId == null) { _mixerView.Status.Text = "先に出力を選んでください。"; return; }
+            mixer.Start(_settings.MixerOutputId, _settings.MixerStrips);
+            _settings.MixerOn = mixer.IsRunning;
+            _settings.Save();
+            ShowState();
+        }
+        LoadLists();
+        _mixerView.SetStrips(_settings.MixerStrips);
+        if (_capture != null) _capture.DevicesChanged += LoadLists;
+        mixer.StateChanged += ShowState;
+        _mixerView.Output.SelectionChanged += (_, _) =>
+        {
+            if (_mixerView.Output.SelectedItem is not OutputDevice d || d.Id == _settings.MixerOutputId) return;
+            _settings.MixerOutputId = d.Id;
+            _settings.Save();
+            if (OperatingSystem.IsWindows() && mixer.IsRunning) Start();
+        };
+        _mixerView.StartStop.Click += (_, _) =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            if (mixer.IsRunning) { mixer.Stop(); _settings.MixerOn = false; _settings.Save(); ShowState(); }
+            else Start();
+        };
+        _mixerView.AddInput.SelectionChanged += (_, _) =>
+        {
+            if (_mixerView.AddInput.SelectedItem is not MixerInput input || !OperatingSystem.IsWindows()) return;
+            _mixerView.AddInput.SelectedItem = null;
+            var s = new StripSettings { DeviceId = input.Id, Name = input.Name, Loopback = input.Loopback };
+            _settings.MixerStrips.Add(s);
+            _settings.Save();
+            _mixerView.SetStrips(_settings.MixerStrips);
+            if (_settings.MixerOutputId != null) mixer.Add(s, _settings.MixerOutputId);
+        };
+        _mixerView.Changed += _ => _settingsDirty = true;
+        _mixerView.Removed += s =>
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            mixer.Remove(s);
+            _settings.MixerStrips.Remove(s);
+            _settings.Save();
+            _mixerView.SetStrips(_settings.MixerStrips);
+        };
+        if (_settings.MixerOn) Start(); else ShowState();
     }
 
     // MARK: LAN の共有
