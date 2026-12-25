@@ -378,14 +378,14 @@ public sealed class MainWindow : Window
         p.Latency.SelectionChanged += (_, _) => { if (!OperatingSystem.IsWindows()) return; Save(); if (lan.IsReceiving) StartReceive(); };
         p.Volume.PropertyChanged += (_, e) =>
         {
-            if (e.Property != Avalonia.Controls.Primitives.RangeBase.ValueProperty) return;
+            if (e.Property != Avalonia.Controls.Primitives.RangeBase.ValueProperty || !OperatingSystem.IsWindows()) return;
             lan.Volume = (float)p.Volume.Value;
             _settings.LanVolume = p.Volume.Value;
             _settingsDirty = true;
         };
         p.Streams.SelectionChanged += (_, _) =>
         {
-            if (p.Streams.SelectedItem is not VbanStreamItem item || item.Id == lan.Selected) return;
+            if (!OperatingSystem.IsWindows() || p.Streams.SelectedItem is not VbanStreamItem item || item.Id == lan.Selected) return;
             lan.Selected = item.Id;
             _settings.LanStream = item.Id;
             _settings.Save();
@@ -393,12 +393,15 @@ public sealed class MainWindow : Window
         _lanTimer.Tick += (_, _) =>
         {
             if (!OperatingSystem.IsWindows() || !lan.IsReceiving) return;
-            var items = VbanHub.Streams.Select(s => new VbanStreamItem(LanAudio.Id(s), s.Describe())).ToList();
-            if (lan.Selected != "" && items.All(i => i.Id != lan.Selected)) items.Insert(0, new VbanStreamItem(lan.Selected, lan.Selected + "（届いていません）"));
+            // ラムダの中は OperatingSystem.IsWindows() の判定が届かない（CA1416）ので、先に取り出しておく
+            var selected = lan.Selected;
+            var items = new List<VbanStreamItem>();
+            foreach (var s in VbanHub.Streams) items.Add(new VbanStreamItem(LanAudio.Id(s), s.Describe()));
+            if (selected != "" && items.All(i => i.Id != selected)) items.Insert(0, new VbanStreamItem(selected, selected + "（届いていません）"));
             var current = p.Streams.ItemsSource as List<VbanStreamItem>;
             if (current == null || !current.SequenceEqual(items)) p.Streams.ItemsSource = items;
-            p.Streams.SelectedItem = items.FirstOrDefault(i => i.Id == lan.Selected);
-            if (_settings.LanStream != lan.Selected) { _settings.LanStream = lan.Selected; _settingsDirty = true; }
+            p.Streams.SelectedItem = items.FirstOrDefault(i => i.Id == selected);
+            if (_settings.LanStream != selected) { _settings.LanStream = selected; _settingsDirty = true; }
             p.Meter.Level = lan.TakePeak();
             p.Meter.InvalidateVisual();
             p.ReceiveStatus.Text = lan.ReceiveError
