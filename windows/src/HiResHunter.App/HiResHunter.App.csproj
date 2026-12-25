@@ -14,6 +14,10 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>
   </PropertyGroup>
+  <!-- Microsoft Store 版: -p:StoreBuild=true。アプリ内の更新を外す（更新はストアが配る） -->
+  <PropertyGroup Condition="'$(StoreBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="UpdateFeed" Value="$(UpdateFeed)" />
     <AvaloniaResource Include="Assets/icon.png" />

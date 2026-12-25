@@ -173,7 +173,9 @@ public sealed class MainWindow : Window
             _engine.Dispose();
             _share.Dispose();
         };
+#if !STORE_BUILD
         _ = WatchUpdatesAsync();
+#endif
     }
 
     private Control BuildLayout()
@@ -233,6 +235,9 @@ public sealed class MainWindow : Window
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(_updateStatus);
         right.Children.Add(new TextBlock { Text = $"Hi-Res Hunter {_updater.Current}", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+#if STORE_BUILD
+        check.IsVisible = false; // ストア版の更新は Microsoft Store が配る
+#endif
         right.Children.Add(check);
         var bottom = new DockPanel { Margin = new Thickness(10, 4, 8, 6) };
         DockPanel.SetDock(right, Dock.Right);

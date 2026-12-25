@@ -27,6 +27,18 @@ jobs:
       - run: python packaging/test-update.py old/HiResHunter.exe publish/HiResHunter.exe
       - uses: actions/upload-artifact@v7
         with: { name: HiResHunter-Windows, path: windows/publish/HiResHunter.exe, if-no-files-found: error }
+      # Microsoft Store 版（更新ボタンなし）。署名なしの MSIX を Partner Center に上げると、ストアが署名する
+      - run: dotnet publish src/HiResHunter.App -c Release -r win-x64 --self-contained -p:StoreBuild=true -p:DebugType=none -o store
+      - shell: pwsh
+        run: |
+          $v = ([xml](Get-Content src/HiResHunter.App/HiResHunter.App.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          ./packaging/make-msix.ps1 -Publish store -Version $v -Out HiResHunter.msix
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+      - uses: actions/upload-artifact@v7
+        with: { name: HiResHunter-Store, path: windows/HiResHunter.msix, if-no-files-found: error }
   # main に入った版の Release がまだなければ公開する。使っているアプリはこれを見て更新を知らせる
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
