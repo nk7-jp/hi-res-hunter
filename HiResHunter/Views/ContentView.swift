@@ -90,7 +90,10 @@ struct ContentView: View {
             Button {
                 showLan.toggle()
             } label: {
-                headerLabel("LAN音声", lan.isSending || lan.isReceiving ? "dot.radiowaves.left.and.right" : "network", compact)
+                // Icon only, so the header still fits with labels at the usual window width.
+                Label("LAN音声", systemImage: lan.isSending || lan.isReceiving ? "dot.radiowaves.left.and.right" : "network")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(lan.isSending || lan.isReceiving ? Theme.accent : Color.primary)
             }
             .help("このMacの音をLANで別のPCへ送る・LANの音を受け取って鳴らす（VBAN）")
             .popover(isPresented: $showLan, arrowEdge: .bottom) { LanAudioView().environment(lan) }
