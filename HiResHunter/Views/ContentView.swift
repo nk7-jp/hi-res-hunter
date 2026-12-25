@@ -96,7 +96,7 @@ struct ContentView: View {
                     .foregroundStyle(lan.isSending || lan.isReceiving ? Theme.accent : Color.primary)
             }
             .help("このMacの音をLANで別のPCへ送る・LANの音を受け取って鳴らす（VBAN）")
-            .popover(isPresented: $showLan, arrowEdge: .bottom) { LanAudioView().environment(lan) }
+            .popover(isPresented: $showLan, arrowEdge: .bottom) { LanAudioView().environment(lan).environment(engine) }
 
             Toggle(isOn: $explain) {
                 headerLabel("説明", "questionmark.circle", compact)
@@ -192,6 +192,11 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var statusBadge: some View {
+        if let remote = engine.viewing {
+            Label("\(remote.name) の解析を表示中", systemImage: "display.2")
+                .font(.system(size: 11)).foregroundStyle(Theme.peak)
+                .help("LAN の別の PC の解析を見ています。地球マークの「解析を見る」で このMac に戻せます")
+        } else {
         switch engine.state {
         case .running:
             Label("システム音声を解析中", systemImage: "waveform")
@@ -203,6 +208,7 @@ struct ContentView: View {
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 11)).foregroundStyle(Theme.warning)
                 .help("システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で許可されているか確認してください")
+        }
         }
     }
 }

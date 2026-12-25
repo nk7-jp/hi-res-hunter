@@ -3,13 +3,36 @@ import SwiftUI
 /// Popover for sending the Mac's sound to another PC and playing sound from the LAN (VBAN).
 struct LanAudioView: View {
     @Environment(LanAudio.self) private var lan
+    @Environment(AnalysisEngine.self) private var engine
 
     var body: some View {
         @Bindable var lan = lan
         VStack(alignment: .leading, spacing: 14) {
-            Text("LANで音を送る・受け取る（VBAN）").font(.headline)
-            Text("Windows版 Hi-Res Hunter や VoiceMeeter と、圧縮しない音でやりとりします。")
+            Text("LAN").font(.headline)
+            Text("Windows版 Hi-Res Hunter とは解析を、VoiceMeeter とも音（VBAN、圧縮なし）をやりとりできます。")
                 .font(.caption).foregroundStyle(.secondary)
+
+            GroupBox("解析を見る・共有する") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("表示する解析", selection: Binding(get: { engine.viewing?.id ?? "" },
+                                                        set: { id in engine.view(engine.remotes.first { $0.id == id }) })) {
+                        Text("このMac").tag("")
+                        if let v = engine.viewing, !engine.remotes.contains(where: { $0.id == v.id }) {
+                            Text("\(v.name)（届いていません）").tag(v.id)
+                        }
+                        ForEach(engine.remotes) { r in
+                            Text("\(r.name)（\(String(format: "%g", r.sampleRate / 1000)) kHz）").tag(r.id)
+                        }
+                    }
+                    .frame(width: 360)
+                    .help("同じ LAN で Hi-Res Hunter を開いている PC（「解析を共有」がオン）の解析を、この画面に出す。音は送らない")
+                    Toggle("このMacの解析を共有する", isOn: Binding(get: { engine.shareSending }, set: { engine.shareSending = $0 }))
+                        .toggleStyle(.switch)
+                        .help("数値とグラフを同じ LAN のほかの PC に見せる（音そのものは送らない）")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            }
 
             GroupBox("このMacの音を送る") {
                 VStack(alignment: .leading, spacing: 8) {
