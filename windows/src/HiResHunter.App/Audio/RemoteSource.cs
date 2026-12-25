@@ -12,6 +12,10 @@ public sealed class RemoteSource(Guid id, string name) : IGraphSource
     private readonly GraphFrame _frame = new();
     private readonly SpectrogramBuffer _spectrogram = new(600, 300);
     private uint _lastSeq;
+    private readonly BitrateEstimator _bitrate = new();
+    private BitrateGuess _bitrateGuess = BitrateGuess.Waiting;
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private double _lastEstimate;
 
     public Guid Id { get; } = id;
     public string Name { get; private set; } = name;
@@ -35,13 +39,16 @@ public sealed class RemoteSource(Guid id, string name) : IGraphSource
             {
                 SampleRate = n.SampleRate;
                 Format = n.Format;
-                Numbers = new NumberFrame(n.Left, n.Right, n.Loudness, n.Stereo, n.SlotPeakDb);
+                double now = _clock.Elapsed.TotalSeconds;
+                if (now - _lastEstimate >= 1) { _bitrateGuess = _bitrate.Estimate(); _lastEstimate = now; }
+                Numbers = new NumberFrame(n.Left, n.Right, n.Loudness, n.Stereo, n.SlotPeakDb, _bitrateGuess);
                 if (Radar.Revolution != revolution) Radar.Revolution = revolution;
                 Radar.Push(n.Loudness.Momentary, n.Loudness.ShortTerm, n.SlotPeakDb);
             }
             if (p.Graph is { } g)
             {
                 var f = _frame;
+                _bitrate.Add(g.Spectrum, g.SampleRate, _clock.Elapsed.TotalSeconds);
                 f.SampleRate = g.SampleRate;
                 f.FftSize = g.FftSize;
                 f.Spectrum = g.Spectrum;

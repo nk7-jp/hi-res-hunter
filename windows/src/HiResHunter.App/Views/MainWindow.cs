@@ -274,8 +274,12 @@ public sealed class MainWindow : Window
         if (_viewing == null) ShowNumbers(f, _engineRate);
     }
 
+    private readonly DynamicsTracker _dynamics = new();
+
     private void ShowNumbers(NumberFrame f, double rate)
     {
+        _dynamics.Push(f.Left, f.Right);
+        _level.Dynamics = _dynamics;
         _level.Frame = f;
         _loudness.Frame = f;
         _stereo.Frame = f;
@@ -595,6 +599,7 @@ public sealed class MainWindow : Window
     private void View(RemoteSource? remote)
     {
         _viewing = remote;
+        _dynamics.Reset();
         IGraphSource source = remote == null ? _engine : remote;
         _spectrum.Engine = source;
         _spectrogram.Engine = source;

@@ -25,7 +25,9 @@ public interface IGraphSource
 }
 
 /// <summary>数値用の値（100 ms ごと）。</summary>
-public sealed record NumberFrame(ChannelLevels Left, ChannelLevels Right, LoudnessValues Loudness, StereoValues Stereo, float SlotPeakDb);
+/// <param name="Bitrate">直近 30 秒から推定した元の音源のビットレート（約 1 秒ごとに更新）。</param>
+public sealed record NumberFrame(ChannelLevels Left, ChannelLevels Right, LoudnessValues Loudness, StereoValues Stereo, float SlotPeakDb,
+    BitrateGuess? Bitrate = null);
 
 /// <summary>
 /// 取り込んだ音を別スレッドで解析し、グラフは約 30 fps、数値は約 10 fps で画面に渡す。
@@ -50,6 +52,9 @@ public sealed class AnalysisEngine : IGraphSource, IDisposable
     private float[] _mags = [], _peakHold = [];
     private readonly List<float> _l = [], _r = [];
     private float _radarPeak;
+    private readonly BitrateEstimator _bitrate = new();
+    private BitrateGuess _bitrateGuess = BitrateGuess.Waiting;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
     private int _tick;
 
     public AnalysisEngine(StereoFifo fifo) => _fifo = fifo;
@@ -82,6 +87,8 @@ public sealed class AnalysisEngine : IGraphSource, IDisposable
         _spectrogram.Clear();
         _mags = new float[_spectrum.BinCount];
         _peakHold = [];
+        _bitrate.Reset();
+        _bitrateGuess = BitrateGuess.Waiting;
         _fifo.Reset();
         _running = true;
         _thread = new Thread(Run) { IsBackground = true, Name = "Analysis", Priority = ThreadPriority.AboveNormal };
@@ -146,12 +153,14 @@ public sealed class AnalysisEngine : IGraphSource, IDisposable
         _spectrogram.Add(_mags, _mags.Length, _spectrum.SampleRate, _spectrum.Size);
 
         _tick++;
+        if (_tick % 2 == 0) _bitrate.Add(_mags, _spectrum.SampleRate, _clock.Elapsed.TotalSeconds);
+        if (_tick % 60 == 0) _bitrateGuess = _bitrate.Estimate();
         if (_tick % 2 == 0) PublishGraphs();
         if (_tick % 4 == 0) Share?.Send(_spectrum.SampleRate, _mags, _stereo.Points, _stereo.ScopeGain);
         if (_tick % 6 == 0)
         {
             var frame = new NumberFrame(_levels.Left, _levels.Right, _loudness.Values, _stereo.Values,
-                (float)LevelMeter.DBFS(_radarPeak));
+                (float)LevelMeter.DBFS(_radarPeak), _bitrateGuess);
             _radarPeak = 0;
             Share?.Send(new ShareNumbers(_rate, FormatText, frame.Left, frame.Right, frame.Loudness, frame.Stereo, frame.SlotPeakDb));
             Dispatcher.UIThread.Post(() => NumbersUpdated?.Invoke(frame));

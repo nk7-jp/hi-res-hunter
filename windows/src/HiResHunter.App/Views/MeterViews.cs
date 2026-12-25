@@ -5,27 +5,34 @@ using HiResHunter.Core;
 
 namespace HiResHunter.App.Views;
 
-/// <summary>左右のレベルメーター（-60〜0 dBFS）と数値。</summary>
+/// <summary>左右のレベルメーター（-60〜0 dBFS）と数値、直近 3 秒のダイナミクス、推定した元の音源。</summary>
 public sealed class LevelView : MeterControl
 {
     private const double Floor = -60;
+    private const double RowH = 15;
     private static readonly Pen Tick = new(Palette.Grid, 1);
     public NumberFrame? Frame { get; set; }
+    public DynamicsTracker? Dynamics { get; set; }
 
     public override void Render(DrawingContext ctx)
     {
         BeginRows();
         var b = Bounds;
         var f = Frame;
-        const double rowsHeight = 6 * 15 + 4;
-        double meterTop = 4, meterBottom = Math.Max(meterTop + 20, b.Height - rowsHeight - 14);
-        double barW = Math.Min(22, (b.Width - 40) / 2 - 6);
+        // 行の数: 6 + 3、区切り 3 本、推定の欄（見出し・結果・根拠）
+        const double rowsHeight = 9 * RowH + 3 * 7 + 52;
+        // 幅があればメーターの右に数値を並べ、なければメーターの下に並べる。
+        bool side = b.Width >= 300;
+        double meterTop = 4;
+        double meterBottom = side ? b.Height - 14 : Math.Max(meterTop + 20, b.Height - rowsHeight - 14);
+        double barW = side ? 16 : Math.Min(22, (b.Width - 40) / 2 - 6);
         double x0 = 30;
+        double meterRight = x0 + 2 * barW + 12;
         double Y(double db) => meterTop + (Math.Clamp(db, Floor, 0) / Floor) * (meterBottom - meterTop);
         foreach (int db in new[] { 0, -6, -12, -20, -30, -40, -60 })
         {
             double y = Y(db);
-            ctx.DrawLine(Tick, new Point(x0 - 3, y), new Point(x0 + 2 * barW + 12, y));
+            ctx.DrawLine(Tick, new Point(x0 - 3, y), new Point(meterRight, y));
             Draw(ctx, db.ToString(), x0 - 5, y - 6, 8, Palette.Label, Palette.Mono, 1);
         }
         for (int ch = 0; ch < 2; ch++)
@@ -41,22 +48,61 @@ public sealed class LevelView : MeterControl
             Draw(ctx, ch == 0 ? "L" : "R", x + barW / 2, meterBottom + 1, 9, Palette.Label, null, 0.5);
         }
 
-        double ry = meterBottom + 16;
-        void R(string label, string value)
+        double left = side ? meterRight + 16 : 4, right = b.Width - 4;
+        double ry = side ? Math.Max(4, (b.Height - rowsHeight) / 2) : meterBottom + 16;
+        void R(string label, string value, IBrush? brush = null)
         {
-            Draw(ctx, label, 4, ry, 11, Palette.Label, Palette.Mono);
-            Draw(ctx, value, b.Width - 4, ry, 11, Palette.Value, Palette.Mono, 1);
-            Row(new Rect(0, ry, b.Width, 15), label);
-            ry += 15;
+            Draw(ctx, label, left, ry, 11, Palette.Label, Palette.Mono);
+            Draw(ctx, value, right, ry, 11, brush ?? Palette.Value, Palette.Mono, 1);
+            Row(new Rect(left, ry, right - left, RowH), label);
+            ry += RowH;
+        }
+        void Divider()
+        {
+            ctx.DrawLine(Tick, new Point(left, ry + 3), new Point(right, ry + 3));
+            ry += 7;
         }
         string Pair(Func<ChannelLevels, float> v) =>
             f == null ? "— / —" : $"{Palette.DB(LevelMeter.DBFS(v(f.Left)))} / {Palette.DB(LevelMeter.DBFS(v(f.Right)))}";
         R("Peak", Pair(c => c.Peak));
         R("RMS", Pair(c => c.Rms));
         R("True Peak", Pair(c => c.TruePeak));
+        Divider();
         R("Max Peak", Pair(c => c.MaxPeak));
-        R("Max TP", Pair(c => c.MaxTruePeak));
-        R("Clips", f == null ? "0 / 0" : $"{f.Left.Clips} / {f.Right.Clips}");
+        double maxTp = f == null ? double.NaN : LevelMeter.DBFS(Math.Max(f.Left.MaxTruePeak, f.Right.MaxTruePeak));
+        R("Max TP", Pair(c => c.MaxTruePeak), maxTp > -1 ? Palette.Warning : null);
+        R("Clips", f == null ? "0 / 0" : $"{f.Left.Clips} / {f.Right.Clips}", f != null && f.Left.Clips + f.Right.Clips > 0 ? Palette.Warning : null);
+        Divider();
+        var d = Dynamics;
+        string Num(double v, string unit) => double.IsFinite(v) ? $"{v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} {unit}" : "—";
+        R("Crest", Num(d?.Crest ?? double.NaN, "dB"));
+        R("PLR", Num(f == null || d == null ? double.NaN : d.Plr(f.Loudness.ShortTerm), "LU"));
+        double bal = d?.Balance ?? double.NaN;
+        R("バランス", !double.IsFinite(bal) ? "—" : Math.Abs(bal) < 0.05 ? "中央" : $"{(bal > 0 ? "L" : "R")} +{Math.Abs(bal).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} dB",
+            Math.Abs(bal) >= 3 ? Palette.Peak : null);
+        Divider();
+
+        // 推定した元の音源
+        var g = f?.Bitrate ?? BitrateGuess.Waiting;
+        Draw(ctx, "推定音源（直近30秒）", left, ry, 10, Palette.Label, Palette.Sans);
+        Row(new Rect(left, ry, right - left, 50), "推定音源");
+        ry += 15;
+        var color = g.Lossy switch { true => Palette.Peak, false => Palette.Accent, _ => Palette.Value };
+        DrawFit(ctx, g.Title, left, ry, right - left, 14, color, Palette.SansBold);
+        ry += 20;
+        var parts = new List<string>();
+        if (g.CutoffHz is { } hz) parts.Add($"上限 {hz / 1000:0.0} kHz");
+        if (g.ConfidenceText != "") parts.Add(g.ConfidenceText);
+        parts.Add($"{g.Seconds}/{BitrateEstimator.WindowSeconds} 秒");
+        DrawFit(ctx, string.Join(" ・ ", parts), left, ry, right - left, 10, Palette.Label, Palette.Sans);
+    }
+
+    /// <summary>幅に収まるよう文字を小さくして描く。</summary>
+    private static void DrawFit(DrawingContext ctx, string s, double x, double y, double width, double size, IBrush brush, Typeface face)
+    {
+        var t = Palette.Text(s, size, brush, face);
+        if (t.Width > width && width > 20) t = Palette.Text(s, Math.Max(8, size * width / t.Width), brush, face);
+        ctx.DrawText(t, new Point(x, y));
     }
 }
 
