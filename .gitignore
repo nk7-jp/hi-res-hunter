@@ -3,3 +3,8 @@ build/
 DerivedData/
 .DS_Store
 xcuserdata/
+windows/**/bin/
+windows/**/obj/
+windows/publish/
+windows/old/
+windows/dist/
