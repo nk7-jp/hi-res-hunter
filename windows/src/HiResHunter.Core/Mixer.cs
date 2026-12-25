@@ -16,6 +16,11 @@ public sealed class StripSettings
     public bool Compressor { get; set; }
     public double ThresholdDb { get; set; } = -18;
     public double Ratio { get; set; } = 4;
+    /// <summary>LAN から VBAN で受け取る入力（DeviceId は使わず、StreamName と送り元で選ぶ）</summary>
+    public bool Vban { get; set; }
+    public string StreamName { get; set; } = "";
+    /// <summary>送り元の IP。空ならどこからでも</summary>
+    public string Source { get; set; } = "";
 }
 
 /// <summary>
@@ -119,6 +124,7 @@ public sealed class StripProcessor
 /// <summary>
 /// 入力デバイスから出力デバイスへ音を渡す入れ物。2 つのデバイスの時計は少しずつずれるので、
 /// たまっている量が目標から外れたら、読み出す速さを最大 ±0.5 % 変えて（線形補間）目標に戻す。
+/// 入力と出力のサンプリング周波数が違うときは <see cref="RateRatio"/> で変換する（線形補間なので音質は少し落ちる）。
 /// </summary>
 public sealed class DriftBuffer
 {
@@ -140,6 +146,8 @@ public sealed class DriftBuffer
 
     public int Fill { get { lock (_lock) return (int)(_written - (long)_readPos); } }
     public double Ratio { get; private set; } = 1;
+    /// <summary>入力の周波数 ÷ 出力の周波数</summary>
+    public double RateRatio { get; set; } = 1;
 
     public void Write(ReadOnlySpan<float> l, ReadOnlySpan<float> r)
     {
@@ -167,7 +175,7 @@ public sealed class DriftBuffer
                 if (fill < _target) { l.Clear(); r.Clear(); return; }
                 _primed = true;
             }
-            Ratio = 1 + Math.Clamp((fill - _target) / _target * 0.01, -0.005, 0.005);
+            Ratio = RateRatio + RateRatio * Math.Clamp((fill - _target) / _target * 0.01, -0.005, 0.005);
             for (int i = 0; i < l.Length; i++)
             {
                 long i0 = (long)Math.Floor(_readPos);

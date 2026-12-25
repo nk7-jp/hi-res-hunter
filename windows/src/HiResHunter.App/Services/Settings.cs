@@ -21,6 +21,11 @@ public sealed class Settings
     public string? MixerOutputId { get; set; }
     public List<StripSettings> MixerStrips { get; set; } = [];
     public bool MixerOn { get; set; }
+    /// <summary>ミキサーの音を VBAN で送る宛先（IP かホスト名）。空なら送らない</summary>
+    public string MixerSendTo { get; set; } = "";
+    public string MixerSendName { get; set; } = "HiResHunter";
+    /// <summary>LAN から受け取る音をためる時間（ms）: 音楽 100・動画 30</summary>
+    public int MixerLanLatency { get; set; } = 100;
     public double? MiniX { get; set; }
     public double? MiniY { get; set; }
     public double? WindowWidth { get; set; }

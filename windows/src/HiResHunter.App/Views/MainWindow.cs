@@ -303,13 +303,18 @@ public sealed class MainWindow : Window
         {
             if (!OperatingSystem.IsWindows()) return;
             _mixerView.StartStop.Content = mixer.IsRunning ? "停止" : "開始";
-            _mixerView.Status.Text = mixer.Error ?? (mixer.IsRunning ? $"{mixer.OutputName} へ流しています（{mixer.SampleRate / 1000.0:0.0##} kHz）" : "停止中");
+            _mixerView.LanStatus.Text = mixer.LanStatus ?? "";
+            _mixerView.LanStatus.IsVisible = mixer.LanStatus != null;
+            _mixerView.Status.Text = mixer.Error ?? (!mixer.IsRunning ? "停止中" : _settings.MixerOutputId == MixerEngine.NoOutput ? $"出力なしで混ぜています（{mixer.SampleRate / 1000.0:0.0##} kHz）" : $"{mixer.OutputName} へ流しています（{mixer.SampleRate / 1000.0:0.0##} kHz）");
             _mixerView.Status.Foreground = mixer.Error != null ? Palette.Warning : Palette.Label;
         }
         void Start()
         {
             if (!OperatingSystem.IsWindows()) return;
-            if (_settings.MixerOutputId == null) { _mixerView.Status.Text = "先に出力を選んでください。"; return; }
+            if (_settings.MixerOutputId is null) { _mixerView.Status.Text = "先に出力を選んでください。"; return; }
+            mixer.SendTo = _settings.MixerSendTo;
+            mixer.SendName = string.IsNullOrWhiteSpace(_settings.MixerSendName) ? "HiResHunter" : _settings.MixerSendName.Trim();
+            mixer.LanLatencyMs = _settings.MixerLanLatency;
             mixer.Start(_settings.MixerOutputId, _settings.MixerStrips);
             _settings.MixerOn = mixer.IsRunning;
             _settings.Save();
@@ -317,6 +322,26 @@ public sealed class MainWindow : Window
         }
         LoadLists();
         _mixerView.SetStrips(_settings.MixerStrips);
+        _mixerView.SendTo.Text = _settings.MixerSendTo;
+        _mixerView.SendName.Text = _settings.MixerSendName;
+        _mixerView.Latency.SelectedIndex = _settings.MixerLanLatency <= 50 ? 1 : 0;
+        // 宛先と名前は、入力欄を離れたときに反映する（動いていれば開き直す）
+        void ApplyLan()
+        {
+            string to = _mixerView.SendTo.Text?.Trim() ?? "", name = _mixerView.SendName.Text?.Trim() ?? "";
+            int lat = _mixerView.Latency.SelectedIndex == 1 ? 30 : 100;
+            if (to == _settings.MixerSendTo && name == _settings.MixerSendName && lat == _settings.MixerLanLatency) return;
+            _settings.MixerSendTo = to; _settings.MixerSendName = name; _settings.MixerLanLatency = lat;
+            _settings.Save();
+            if (OperatingSystem.IsWindows() && mixer.IsRunning) Start();
+        }
+        _mixerView.SendTo.LostFocus += (_, _) => ApplyLan();
+        _mixerView.SendName.LostFocus += (_, _) => ApplyLan();
+        _mixerView.SendTo.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) ApplyLan(); };
+        _mixerView.SendName.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) ApplyLan(); };
+        _mixerView.Latency.SelectionChanged += (_, _) => ApplyLan();
+        // 「入力を追加」を開いたときに、LAN で見つかっている流れも並べ直す
+        _mixerView.AddInput.DropDownOpened += (_, _) => { if (OperatingSystem.IsWindows()) _mixerView.AddInput.ItemsSource = mixer.Inputs(); };
         if (_capture != null) _capture.DevicesChanged += LoadLists;
         mixer.StateChanged += ShowState;
         _mixerView.Output.SelectionChanged += (_, _) =>
@@ -336,7 +361,9 @@ public sealed class MainWindow : Window
         {
             if (_mixerView.AddInput.SelectedItem is not MixerInput input || !OperatingSystem.IsWindows()) return;
             _mixerView.AddInput.SelectedItem = null;
-            var s = new StripSettings { DeviceId = input.Id, Name = input.Name, Loopback = input.Loopback };
+            var s = input.Lan is { } lan
+                ? new StripSettings { Vban = true, Name = lan.Name, StreamName = lan.Name, Source = lan.Source }
+                : new StripSettings { DeviceId = input.Id, Name = input.Name, Loopback = input.Loopback };
             _settings.MixerStrips.Add(s);
             _settings.Save();
             _mixerView.SetStrips(_settings.MixerStrips);
