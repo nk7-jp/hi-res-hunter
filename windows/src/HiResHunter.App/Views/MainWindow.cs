@@ -44,6 +44,8 @@ public sealed class MainWindow : Window
     private readonly ComboBox _sources = new() { MinWidth = 150, MaxWidth = 240 };
     private readonly ToggleButton _send = new() { Content = "解析を共有" };
     private readonly Button _lanButton = new() { Content = "LAN音声" };
+    private readonly ToggleButton _mixerButton = new() { Content = "ミキサー" };
+    private DashboardLayout _beforeMixer = DashboardLayout.Standard;
     private readonly LanAudioPanel _lanPanel = new();
     private readonly LanShare _share = new(Environment.MachineName);
     private readonly Dictionary<Guid, RemoteSource> _remotes = [];
@@ -107,9 +109,11 @@ public sealed class MainWindow : Window
         Content = BuildLayout();
         _layouts.SelectedItem = DashboardLayout.Presets.FirstOrDefault(l => l.Name == settings.Layout) ?? DashboardLayout.Standard;
         ApplyLayout((DashboardLayout)_layouts.SelectedItem!);
+        _mixerButton.IsChecked = ReferenceEquals(_layouts.SelectedItem, DashboardLayout.Mixer);
         _layouts.SelectionChanged += (_, _) =>
         {
             if (_layouts.SelectedItem is not DashboardLayout l) return;
+            _mixerButton.IsChecked = l == DashboardLayout.Mixer;
             ApplyLayout(l);
             _settings.Layout = l.Name;
             _settings.Save();
@@ -192,6 +196,15 @@ public sealed class MainWindow : Window
         left.Children.Add(_sources);
         left.Children.Add(_send);
         left.Children.Add(_lanButton);
+        left.Children.Add(_mixerButton);
+        ToolTip.SetTip(_mixerButton, "ミキサーの画面にする（もう一度押すと元の画面に戻る）。入力を何本か混ぜて、音量・EQ・コンプをかけて流す");
+        _mixerButton.IsCheckedChanged += (_, _) =>
+        {
+            bool on = _mixerButton.IsChecked == true;
+            if (on == (ReferenceEquals(_layouts.SelectedItem, DashboardLayout.Mixer))) return;
+            if (on) _beforeMixer = _layouts.SelectedItem as DashboardLayout ?? DashboardLayout.Standard;
+            _layouts.SelectedItem = on ? DashboardLayout.Mixer : _beforeMixer == DashboardLayout.Mixer ? DashboardLayout.Standard : _beforeMixer;
+        };
         ToolTip.SetTip(_lanButton, "このPCの音を LAN で別の PC へ送る・LAN の音を受け取って鳴らす（VBAN。Mac 版や VoiceMeeter と互換）");
         _lanButton.Flyout = new Flyout { Content = _lanPanel, Placement = PlacementMode.BottomEdgeAlignedLeft };
         left.Children.Add(new Border { Width = 12 });
