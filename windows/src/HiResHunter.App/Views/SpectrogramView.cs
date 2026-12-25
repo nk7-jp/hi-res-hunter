@@ -16,7 +16,7 @@ public sealed class SpectrogramView : MeterControl
     private WriteableBitmap? _bitmap;
     private Point? _hover;
 
-    public AnalysisEngine? Engine { get; set; }
+    public IGraphSource? Engine { get; set; }
     public FrequencyScale Scale { get; set; } = FrequencyScale.Log;
 
     public override void Render(DrawingContext ctx)

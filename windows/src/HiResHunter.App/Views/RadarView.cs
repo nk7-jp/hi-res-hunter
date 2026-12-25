@@ -14,7 +14,7 @@ public sealed class RadarView : MeterControl
     private const int AgeSteps = 5;
     private double? _hoverAngle;
 
-    public RadarHistory History { get; } = new();
+    public RadarHistory History { get; set; } = new();
     public double Integrated { get; set; } = double.NegativeInfinity;
     public bool ShowPlr { get; set; } = true;
     public bool ShowMomentary { get; set; }

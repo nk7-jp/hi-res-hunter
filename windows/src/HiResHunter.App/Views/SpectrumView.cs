@@ -18,7 +18,7 @@ public sealed class SpectrumView : MeterControl
     private Point? _hover;
     private float[] _col = [], _peakCol = [];
 
-    public AnalysisEngine? Engine { get; set; }
+    public IGraphSource? Engine { get; set; }
     public FrequencyScale Scale { get; set; } = FrequencyScale.Log;
 
     public override void Render(DrawingContext ctx)

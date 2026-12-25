@@ -18,6 +18,12 @@ public sealed class GraphFrame
     public float ScopeGain = 1;
 }
 
+/// <summary>グラフを描く側が読む元。このPCの解析か、LAN のほかの PC から届いたもの。</summary>
+public interface IGraphSource
+{
+    void Read(Action<GraphFrame> read);
+}
+
 /// <summary>数値用の値（100 ms ごと）。</summary>
 public sealed record NumberFrame(ChannelLevels Left, ChannelLevels Right, LoudnessValues Loudness, StereoValues Stereo, float SlotPeakDb);
 
@@ -25,7 +31,7 @@ public sealed record NumberFrame(ChannelLevels Left, ChannelLevels Right, Loudne
 /// 取り込んだ音を別スレッドで解析し、グラフは約 30 fps、数値は約 10 fps で画面に渡す。
 /// WASAPI のループバックは無音のあいだ何も届かないので、そのときは無音を足して時間を進める。
 /// </summary>
-public sealed class AnalysisEngine : IDisposable
+public sealed class AnalysisEngine : IGraphSource, IDisposable
 {
     private readonly StereoFifo _fifo;
     private readonly Lock _frameLock = new();
@@ -52,6 +58,12 @@ public sealed class AnalysisEngine : IDisposable
     public event Action<NumberFrame>? NumbersUpdated;
 
     public FrequencyScale Scale { get => _scale; set => _scale = value; }
+
+    /// <summary>LAN のほかの PC に送る先。null なら送らない。</summary>
+    public LanShare? Share { get; set; }
+
+    /// <summary>送るときに添える、取り込み中の形式の説明。</summary>
+    public volatile string FormatText = "";
 
     /// <summary>画面の側から、最新のグラフ用の値を読む。</summary>
     public void Read(Action<GraphFrame> read)
@@ -135,11 +147,13 @@ public sealed class AnalysisEngine : IDisposable
 
         _tick++;
         if (_tick % 2 == 0) PublishGraphs();
+        if (_tick % 4 == 0) Share?.Send(_spectrum.SampleRate, _mags, _stereo.Points, _stereo.ScopeGain);
         if (_tick % 6 == 0)
         {
             var frame = new NumberFrame(_levels.Left, _levels.Right, _loudness.Values, _stereo.Values,
                 (float)LevelMeter.DBFS(_radarPeak));
             _radarPeak = 0;
+            Share?.Send(new ShareNumbers(_rate, FormatText, frame.Left, frame.Right, frame.Loudness, frame.Stereo, frame.SlotPeakDb));
             Dispatcher.UIThread.Post(() => NumbersUpdated?.Invoke(frame));
         }
     }

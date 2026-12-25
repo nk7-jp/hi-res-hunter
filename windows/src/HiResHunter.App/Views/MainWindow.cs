@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using HiResHunter.App.Audio;
 using HiResHunter.App.Services;
 using HiResHunter.Core;
@@ -32,7 +33,17 @@ public sealed class MainWindow : Window
     private readonly Dictionary<BlockKind, BlockPanel> _blocks = [];
     private readonly Grid _grid = new();
 
-    private readonly ComboBox _devices = new() { MinWidth = 260, MaxWidth = 380 };
+    private readonly ComboBox _devices = new() { MinWidth = 220, MaxWidth = 340 };
+    private readonly ComboBox _sources = new() { MinWidth = 150, MaxWidth = 240 };
+    private readonly ToggleButton _send = new() { Content = "LANに送る" };
+    private readonly LanShare _share = new(Environment.MachineName);
+    private readonly Dictionary<Guid, RemoteSource> _remotes = [];
+    private readonly Lock _remotesLock = new();
+    private readonly DispatcherTimer _sourceTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly RadarHistory _localRadar = new();
+    private RemoteSource? _viewing;
+    private NumberFrame? _localNumbers;
+    private bool _loadingSources;
     private readonly Button _startStop = new();
     private readonly ComboBox _layouts = new() { ItemsSource = DashboardLayout.Presets, MinWidth = 140 };
     private readonly ToggleButton _explain = new() { Content = "説明" };
@@ -63,6 +74,7 @@ public sealed class MainWindow : Window
         _spectrogram.Engine = _engine;
         _spectrogram.Scale = settings.Scale;
         _stereo.Engine = _engine;
+        _radar.History = _localRadar;
         _radar.History.Revolution = RadarHistory.RevolutionSeconds.Contains(settings.RadarRevolution) ? settings.RadarRevolution : 60;
         _radar.ShowPlr = settings.RadarShowPlr;
         _radar.ShowMomentary = settings.RadarShowMomentary;
@@ -105,6 +117,7 @@ public sealed class MainWindow : Window
             foreach (var b in _blocks.Values) if (b.IsVisible && b.Content is SpectrumView or SpectrogramView or StereoView) b.Content.InvalidateVisual();
         };
         _engine.NumbersUpdated += OnNumbers;
+        SetupSharing();
 
         if (OperatingSystem.IsWindows())
         {
@@ -137,6 +150,7 @@ public sealed class MainWindow : Window
             _miniPanel?.Close();
             if (OperatingSystem.IsWindows()) _capture?.Dispose();
             _engine.Dispose();
+            _share.Dispose();
         };
         _ = WatchUpdatesAsync();
     }
@@ -147,6 +161,8 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(reset, "インテグレーテッド、最大値、クリップ数、円形グラフを消す");
         reset.Click += (_, _) => ResetStatistics();
         ToolTip.SetTip(_devices, Explanations.Capture);
+        ToolTip.SetTip(_sources, "このPCの音か、同じ LAN のほかの PC（Hi-Res Hunter を開いていて「LANに送る」がオン）の音かを選ぶ");
+        ToolTip.SetTip(_send, "このPCの解析結果（数値とグラフ）を同じ LAN のほかの PC に送る。音そのものは送らない");
         ToolTip.SetTip(_explain, "各ブロックに説明を出す。数値はカーソルを当てるといつでも説明が出る");
         ToolTip.SetTip(_topmost, "このウインドウをいつも手前に出す");
         ToolTip.SetTip(_mini, "いつも手前に出る小さなパネル。ドラッグで動かせて、画面の端に吸い付く");
@@ -156,6 +172,10 @@ public sealed class MainWindow : Window
         left.Children.Add(_devices);
         left.Children.Add(_startStop);
         left.Children.Add(reset);
+        left.Children.Add(new Border { Width = 12 });
+        left.Children.Add(new TextBlock { Text = "表示する音", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
+        left.Children.Add(_sources);
+        left.Children.Add(_send);
         left.Children.Add(new Border { Width = 12 });
         left.Children.Add(new TextBlock { Text = "画面", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
         left.Children.Add(_layouts);
@@ -210,19 +230,134 @@ public sealed class MainWindow : Window
 
     private void OnNumbers(NumberFrame f)
     {
+        _localNumbers = f;
+        _localRadar.Push(f.Loudness.Momentary, f.Loudness.ShortTerm, f.SlotPeakDb);
+        if (_viewing == null) ShowNumbers(f, _engineRate);
+    }
+
+    private void ShowNumbers(NumberFrame f, double rate)
+    {
         _level.Frame = f;
         _loudness.Frame = f;
         _stereo.Frame = f;
-        _radar.History.Push(f.Loudness.Momentary, f.Loudness.ShortTerm, f.SlotPeakDb);
         _radar.Integrated = f.Loudness.Integrated;
         foreach (var b in _blocks.Values) if (b.IsVisible && b.Content is LevelView or LoudnessView or RadarView) b.Content.InvalidateVisual();
-        _miniPanel?.Update(f, _engineRate);
+        _miniPanel?.Update(f, rate);
+    }
+
+    // MARK: LAN の共有
+
+    private sealed record SourceItem(RemoteSource? Remote)
+    {
+        public override string ToString() => Remote == null ? "このPC" : $"{Remote.Name}（LAN）";
+    }
+
+    private void SetupSharing()
+    {
+        _share.Sending = _settings.ShareSend;
+        _send.IsChecked = _settings.ShareSend;
+        _send.IsCheckedChanged += (_, _) => { _share.Sending = _send.IsChecked == true; _settings.ShareSend = _share.Sending; _settings.Save(); };
+        _engine.Share = _share;
+        _share.Received += OnShared;
+        _share.Start();
+        _sources.ItemsSource = new List<SourceItem> { new(null) };
+        _sources.SelectedIndex = 0;
+        _sources.SelectionChanged += (_, _) =>
+        {
+            if (_loadingSources || _sources.SelectedItem is not SourceItem item) return;
+            View(item.Remote);
+        };
+        _sourceTimer.Tick += (_, _) => RefreshSources();
+        _sourceTimer.Start();
+    }
+
+    /// <summary>受信スレッドから呼ばれる。</summary>
+    private void OnShared(SharePacket p)
+    {
+        RemoteSource remote;
+        bool added = false;
+        lock (_remotesLock)
+        {
+            if (!_remotes.TryGetValue(p.Sender, out remote!))
+            {
+                remote = new RemoteSource(p.Sender, p.Name) { Scale = _settings.Scale };
+                _remotes[p.Sender] = remote;
+                added = true;
+            }
+        }
+        if (!remote.Accept(p, _localRadar.Revolution)) return;
+        if (added) Dispatcher.UIThread.Post(RefreshSources);
+        if (_viewing != remote) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_viewing != remote) return;
+            if (p.Graph != null)
+                foreach (var b in _blocks.Values) if (b.IsVisible && b.Content is SpectrumView or SpectrogramView or StereoView) b.Content.InvalidateVisual();
+            if (p.Numbers != null && remote.Numbers is { } n)
+            {
+                ShowNumbers(n, remote.SampleRate);
+                ShowViewingStatus();
+            }
+        }, DispatcherPriority.Render);
+    }
+
+    /// <summary>一覧を作り直す。5 秒届かない PC は消す。</summary>
+    private void RefreshSources()
+    {
+        List<RemoteSource> list;
+        lock (_remotesLock)
+        {
+            foreach (var id in _remotes.Where(kv => DateTime.UtcNow - kv.Value.LastSeen > TimeSpan.FromSeconds(5)).Select(kv => kv.Key).ToList())
+                _remotes.Remove(id);
+            list = _remotes.Values.OrderBy(r => r.Name).ToList();
+        }
+        var items = new List<SourceItem> { new(null) };
+        items.AddRange(list.Select(r => new SourceItem(r)));
+        var current = (_sources.ItemsSource as List<SourceItem>)?.Select(i => i.Remote).ToList() ?? [];
+        if (_viewing != null && !list.Contains(_viewing))
+        {
+            View(null);
+            _status.Text = "表示していた PC から届かなくなったので、このPCの音に戻しました。";
+        }
+        if (current.SequenceEqual(items.Select(i => i.Remote))) return;
+        _loadingSources = true;
+        _sources.ItemsSource = items;
+        _sources.SelectedItem = items.First(i => i.Remote == _viewing);
+        _loadingSources = false;
+    }
+
+    private void View(RemoteSource? remote)
+    {
+        _viewing = remote;
+        IGraphSource source = remote == null ? _engine : remote;
+        _spectrum.Engine = source;
+        _spectrogram.Engine = source;
+        _stereo.Engine = source;
+        _radar.History = remote?.Radar ?? _localRadar;
+        if (remote == null)
+        {
+            if (_localNumbers is { } f) ShowNumbers(f, _engineRate);
+            if (OperatingSystem.IsWindows()) OnCaptureState(_captureError);
+        }
+        else
+        {
+            if (remote.Numbers is { } n) ShowNumbers(n, remote.SampleRate);
+            ShowViewingStatus();
+        }
+        foreach (var b in _blocks.Values) b.Content.InvalidateVisual();
+    }
+
+    private void ShowViewingStatus()
+    {
+        if (_viewing is not { } r) return;
+        _status.Text = $"表示中: {r.Name} の音（LAN） · {r.Format}";
+        _status.Foreground = Palette.Accent;
     }
 
     private void ResetStatistics()
     {
         _engine.ResetStatistics();
-        _radar.History.Reset();
+        _localRadar.Reset();
         _radar.InvalidateVisual();
     }
 
@@ -264,12 +399,17 @@ public sealed class MainWindow : Window
         if (_capture.IsRunning && _capture.Format is { } f)
         {
             if (_engineRate != f.SampleRate) { _engine.Start(f.SampleRate); _engineRate = f.SampleRate; }
+            _engine.FormatText = f.Describe();
+            UpdateStartStop();
+            if (_viewing != null) return;
             _status.Text = $"取り込み中: {_capture.DeviceName} · {f.Describe()}";
             _status.Foreground = Palette.Label;
         }
         else
         {
             if (_userStopped) { _engine.Stop(); _engineRate = 0; }
+            UpdateStartStop();
+            if (_viewing != null) return;
             _status.Text = error ?? "停止中";
             _status.Foreground = error != null ? Palette.Warning : Palette.Label;
         }
@@ -289,6 +429,7 @@ public sealed class MainWindow : Window
         const int rate = 48000;
         _engine.Start(rate);
         _engineRate = rate;
+        _engine.FormatText = "デモ · " + new CaptureFormat(rate, 32, 2, SampleEncoding.Float).Describe();
         _status.Text = "デモ: 作った音を解析しています · " + new CaptureFormat(rate, 32, 2, SampleEncoding.Float).Describe();
         new Thread(() =>
         {
@@ -354,6 +495,7 @@ public sealed class MainWindow : Window
         _engine.Scale = scale;
         _spectrum.Scale = scale;
         _spectrogram.Scale = scale;
+        lock (_remotesLock) foreach (var r in _remotes.Values) r.Scale = scale;
         _spectrum.InvalidateVisual();
     }
 
@@ -366,6 +508,7 @@ public sealed class MainWindow : Window
             var item = new MenuItem { Header = $"1周 {s / 60} 分", ToggleType = MenuItemToggleType.Radio, GroupName = "rev" };
             item.Click += (_, _) =>
             {
+                _localRadar.Revolution = s;
                 _radar.History.Revolution = s;
                 _settings.RadarRevolution = s;
                 _settings.Save();

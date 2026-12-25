@@ -16,6 +16,8 @@ public sealed class Settings
     public bool Explain { get; set; }
     public bool TopMost { get; set; }
     public bool MiniPanel { get; set; }
+    /// <summary>このPCの解析結果を同じ LAN のほかの PC に送る</summary>
+    public bool ShareSend { get; set; } = true;
     public double? MiniX { get; set; }
     public double? MiniY { get; set; }
     public double? WindowWidth { get; set; }

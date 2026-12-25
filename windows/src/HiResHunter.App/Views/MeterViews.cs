@@ -120,7 +120,7 @@ public sealed class StereoView : MeterControl
 {
     private static readonly IBrush Dot = Palette.Brush(Palette.AccentColor, 0.55);
     private static readonly Pen Frame1 = new(Palette.Brush(Colors.White, 0.12), 1);
-    public AnalysisEngine? Engine { get; set; }
+    public IGraphSource? Engine { get; set; }
     public NumberFrame? Frame { get; set; }
 
     public override void Render(DrawingContext ctx)
