@@ -48,6 +48,8 @@ final class Updater {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
             request.setValue("Hi-Res Hunter/\(currentVersion)", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
+            // 最新の Release にまだ Mac 版が載っていないときは、新しい版はないものとして扱う
+            if (response as? HTTPURLResponse)?.statusCode == 404 { state = .upToDate; return }
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let version = json["version"] as? String,
