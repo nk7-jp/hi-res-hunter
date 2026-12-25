@@ -38,7 +38,17 @@ struct AnalysisSnapshot {
 /// after one revolution.
 @Observable final class RadarModel {
     static let revolutionSeconds = [60, 180, 300, 600]
-    var revolution = 180 { didSet { reset() } }
+    private static let revolutionKey = "jp.nk7.HiResHunter.radarRevolution"
+    /// One revolution in seconds. Remembered between launches; 1 minute unless chosen otherwise.
+    var revolution: Int = {
+        let saved = UserDefaults.standard.integer(forKey: RadarModel.revolutionKey)
+        return RadarModel.revolutionSeconds.contains(saved) ? saved : 60
+    }() {
+        didSet {
+            UserDefaults.standard.set(revolution, forKey: Self.revolutionKey)
+            reset()
+        }
+    }
     var momentary: [Float] = []    // LUFS per slot, -inf when not yet written
     var shortTerm: [Float] = []
     var peak: [Float] = []         // dBFS true peak per slot
