@@ -95,6 +95,9 @@ private struct ExplainedModifier: ViewModifier {
             .popover(isPresented: $shown, arrowEdge: .leading) {
                 Text(text)
                     .font(.system(size: 12))
+                    // The popover inherits the row's one-line, shrink-to-fit settings; undo them.
+                    .lineLimit(nil)
+                    .minimumScaleFactor(1)
                     .frame(width: 260, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(10)
