@@ -64,19 +64,65 @@ public sealed class UpdaterTests : IDisposable
     [Fact]
     public async Task まだ公開されていなければ最新とみなす() => Assert.Null(await Make().CheckAsync());
 
-    [Fact]
-    public async Task 入れ替えて起動し_前の版を片付ける()
+    private string Staged => Exe + ".new";
+    private const int NoProcess = int.MaxValue; // 前の版はもう終わっている
+
+    private Task<bool> Swap(Action<string, string[]> launch) => Updater.SwapAsync(Staged, Exe, NoProcess, launch, TimeSpan.Zero);
+
+    private async Task<Updater> Download()
     {
         Publish("0.2.0");
         var u = Make();
         await u.DownloadAsync((await u.CheckAsync())!);
-        Assert.Equal("古い版", File.ReadAllText(Exe));
+        return u;
+    }
+
+    [Fact]
+    public async Task 新しい版が入れ替えて起動し_前の版を片付ける()
+    {
+        var u = await Download();
+        (string File, string[] Args) started = default;
+        u.Install((f, a) => started = (f, a));
+        Assert.Equal("古い版", File.ReadAllText(Exe)); // 動いている間は、自分のファイルに触らない
+        Assert.Equal(Staged, started.File);
+        Assert.Equal(["--install", Exe, Environment.ProcessId.ToString()], started.Args!);
+
         string? launched = null;
-        Assert.True(await u.InstallAsync(p => launched = p));
-        Assert.Equal(Exe, launched);
-        Assert.Equal("新しい版", File.ReadAllText(Exe));
+        Assert.True(await Swap((p, a) => { Assert.Empty(a); launched = p; }));
+        Assert.Equal((Exe, "新しい版"), (launched, File.ReadAllText(Exe)));
         await u.CleanUpAsync();
         Assert.Equal([Exe], Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public async Task ウイルス対策ソフトの検査中なら_待って起動し直す()
+    {
+        await Download();
+        var tries = 0;
+        Assert.True(await Swap((_, _) => { if (++tries < 4) throw new System.ComponentModel.Win32Exception("使用中"); }));
+        Assert.Equal((4, "新しい版"), (tries, File.ReadAllText(Exe)));
+    }
+
+    [Fact]
+    public async Task 起動できなければ元の版に戻し_理由を渡して起動する()
+    {
+        var u = await Download();
+        string[]? told = null;
+        Assert.False(await Swap((_, a) => { if (a.Length == 0) throw new IOException(""); told = a; }));
+        Assert.Equal("--update-failed", told![0]);
+        Assert.Contains("IOException", told[1]); // 説明のない例外でも、理由を空にしない
+        Assert.Equal("古い版", File.ReadAllText(Exe));
+        await u.CleanUpAsync();
+        Assert.Equal([Exe], Directory.GetFiles(_dir));
+    }
+
+    [Fact]
+    public async Task 入れ替え役を起動できなければ何も変えない()
+    {
+        var u = await Download();
+        var e = Assert.Throws<UpdateException>(() => u.Install((_, _) => throw new System.ComponentModel.Win32Exception("止められた")));
+        Assert.Contains("止められた", e.Message);
+        Assert.Equal("古い版", File.ReadAllText(Exe));
     }
 
     [Fact]
@@ -88,46 +134,6 @@ public sealed class UpdaterTests : IDisposable
         await Assert.ThrowsAsync<UpdateException>(() => u.DownloadAsync(update));
         Assert.Equal([Exe], Directory.GetFiles(_dir));
         Assert.Equal("古い版", File.ReadAllText(Exe));
-    }
-
-    [Fact]
-    public async Task ウイルス対策ソフトの検査中なら_待って起動し直す()
-    {
-        Publish("0.2.0");
-        var u = Make();
-        await u.DownloadAsync((await u.CheckAsync())!);
-        var tries = 0;
-        Assert.True(await u.InstallAsync(_ => { if (++tries < 4) throw new System.ComponentModel.Win32Exception("使用中"); }, TimeSpan.Zero));
-        Assert.Equal((4, "新しい版"), (tries, File.ReadAllText(Exe)));
-    }
-
-    [Fact]
-    public async Task 起動も削除もできなければ_新しい版を残す()
-    {
-        if (!OperatingSystem.IsWindows()) return; // 開いているファイルを消せないのは Windows だけ
-        Publish("0.2.0");
-        var u = Make();
-        await u.DownloadAsync((await u.CheckAsync())!);
-        FileStream? held = null;
-        Assert.False(await u.InstallAsync(p =>
-        {
-            held ??= new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read);
-            throw new System.ComponentModel.Win32Exception("使用中");
-        }, TimeSpan.Zero));
-        held!.Dispose();
-        Assert.Equal("新しい版", File.ReadAllText(Exe));
-    }
-
-    [Fact]
-    public async Task 起動できなければ元の版に戻す()
-    {
-        Publish("0.2.0");
-        var u = Make();
-        await u.DownloadAsync((await u.CheckAsync())!);
-        var e = await Assert.ThrowsAsync<UpdateException>(() => u.InstallAsync(_ => throw new System.ComponentModel.Win32Exception("止められた"), TimeSpan.Zero));
-        Assert.Contains("止められた", e.Message);
-        Assert.Equal("古い版", File.ReadAllText(Exe));
-        Assert.Equal([Exe], Directory.GetFiles(_dir));
     }
 
     [Theory]
