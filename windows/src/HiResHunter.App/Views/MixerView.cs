@@ -19,6 +19,10 @@ public sealed class MixerView : DockPanel
     public readonly ComboBox AddInput = new() { PlaceholderText = "入力を追加…", MinWidth = 160, MaxWidth = 300 };
     public readonly TextBlock Status = new() { Foreground = Palette.Label, FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
     private readonly HMeter _master = new() { Height = 5, Margin = new Thickness(0, 2, 0, 0) };
+    public readonly TextBox SendTo = new() { PlaceholderText = "送らない", Width = 130, FontSize = 11 };
+    public readonly TextBox SendName = new() { Width = 110, FontSize = 11, MaxLength = 16 };
+    public readonly ComboBox Latency = new() { ItemsSource = new[] { "音楽（0.1 秒）", "動画（0.03 秒）" }, FontSize = 11 };
+    public readonly TextBlock LanStatus = new() { Foreground = Palette.Label, FontSize = 10, TextWrapping = TextWrapping.Wrap };
 
     public MixerView()
     {
@@ -31,8 +35,21 @@ public sealed class MixerView : DockPanel
         top.Children.Add(AddInput);
         ToolTip.SetTip(Output, "混ぜた音を流す先。スピーカーやヘッドホン、VB-CABLE Input など");
         ToolTip.SetTip(AddInput, "マイクや VB-CABLE Output などの入力、または「再生中の音」（出力デバイスで鳴っている音）を足す");
+        var lan = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+        TextBlock L(string t) => new() { Text = t, Foreground = Palette.Label, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        lan.Children.Add(L("LANに送る 宛先"));
+        lan.Children.Add(SendTo);
+        lan.Children.Add(L("  名前"));
+        lan.Children.Add(SendName);
+        lan.Children.Add(L("  受け取りの遅れ"));
+        lan.Children.Add(Latency);
+        ToolTip.SetTip(SendTo, "混ぜた音を VBAN で送る相手の IP（例 10.0.0.102）。空なら送らない。VoiceMeeter の VBAN でも受け取れる");
+        ToolTip.SetTip(SendName, "ストリーム名（16 文字まで）。受け取る側はこの名前で選ぶ");
+        ToolTip.SetTip(Latency, "LAN から受け取った音をためる時間。短いほど映像とずれないが、Wi-Fi だと途切れやすい");
         var head = new StackPanel();
         head.Children.Add(top);
+        head.Children.Add(lan);
+        head.Children.Add(LanStatus);
         head.Children.Add(_master);
         head.Children.Add(Status);
         SetDock(head, Dock.Top);
@@ -77,7 +94,7 @@ public sealed class MixerView : DockPanel
             Settings = s;
             void Changed() => owner.Changed?.Invoke(s);
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,80,54,120,Auto,Auto,Auto"), Height = 26 };
-            var name = new TextBlock { Text = s.Loopback ? $"{s.Name}（再生中の音）" : s.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var name = new TextBlock { Text = s.Vban ? $"LAN: {s.StreamName}（{(s.Source == "" ? "どこからでも" : s.Source)}）" : s.Loopback ? $"{s.Name}（再生中の音）" : s.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             ToolTip.SetTip(name, name.Text);
             var gain = Knob(-30, 12, s.GainDb, v => { s.GainDb = v; Changed(); }, "音量 {0:+0.0;-0.0;0} dB");
             var mute = new ToggleButton { Content = "ミュート", FontSize = 10, Padding = new Thickness(6, 1), Margin = new Thickness(4, 0, 0, 0), IsChecked = s.Mute, VerticalAlignment = VerticalAlignment.Center };

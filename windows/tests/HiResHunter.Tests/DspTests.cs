@@ -311,3 +311,84 @@ public class MixerTests
         Assert.All(l, x => Assert.Equal(0, x));
     }
 }
+
+public class VbanTests
+{
+    [Theory]
+    [InlineData(Vban.Format.Int16, 1.0 / 32768)]
+    [InlineData(Vban.Format.Int24, 1.0 / 8388608)]
+    [InlineData(Vban.Format.Float32, 1e-7)]
+    public void RoundTrip(Vban.Format fmt, double tolerance)
+    {
+        var p = new VbanPacketizer("Music", 96000, fmt);
+        var packets = new List<byte[]>();
+        int n = 1000;
+        var l = Enumerable.Range(0, n).Select(i => (float)(0.9 * Math.Sin(i * 0.01))).ToArray();
+        var r = l.Select(x => -x / 2).ToArray();
+        p.Write(l, r, m => packets.Add(m.ToArray()));
+        int per = Vban.SamplesPerPacket(2, fmt);
+        Assert.Equal(n / per, packets.Count);
+        var outL = new List<float>(); var outR = new List<float>();
+        for (int k = 0; k < packets.Count; k++)
+        {
+            Assert.True(Vban.TryParse(packets[k], out var h));
+            Assert.Equal(96000, h.SampleRate);
+            Assert.Equal(2, h.Channels);
+            Assert.Equal(per, h.Samples);
+            Assert.Equal("Music", h.StreamName);
+            Assert.Equal((uint)k, h.Counter);
+            var a = new float[h.Samples]; var b = new float[h.Samples];
+            Vban.Decode(packets[k], h, a, b);
+            outL.AddRange(a); outR.AddRange(b);
+        }
+        for (int i = 0; i < outL.Count; i++)
+        {
+            Assert.InRange(outL[i] - l[i], -tolerance, tolerance);
+            Assert.InRange(outR[i] - r[i], -tolerance, tolerance);
+        }
+    }
+
+    [Fact]
+    public void HeaderMatchesTheSpec()
+    {
+        var p = new VbanPacketizer("Stream1", 48000, Vban.Format.Int16);
+        byte[]? first = null;
+        p.Write(new float[256], new float[256], m => first ??= m.ToArray());
+        Assert.NotNull(first);
+        Assert.Equal("VBAN"u8.ToArray(), first![..4]);
+        Assert.Equal(3, first[4]);    // 48 kHz, audio
+        Assert.Equal(255, first[5]);  // 256 samples
+        Assert.Equal(1, first[6]);    // stereo
+        Assert.Equal(1, first[7]);    // 16-bit PCM
+        Assert.Equal(28 + 256 * 4, first.Length);
+    }
+
+    [Fact]
+    public void ReadsMonoAndRejectsOtherPackets()
+    {
+        var pkt = new byte[28 + 4 * 2];
+        "VBAN"u8.CopyTo(pkt); pkt[4] = 16; pkt[5] = 3; pkt[6] = 0; pkt[7] = 1; // 44.1k, 4 samples, mono, int16
+        BitConverter.GetBytes((short)16384).CopyTo(pkt, 28);
+        Assert.True(Vban.TryParse(pkt, out var h));
+        Assert.Equal(44100, h.SampleRate);
+        var l = new float[4]; var r = new float[4];
+        Vban.Decode(pkt, h, l, r);
+        Assert.Equal(0.5f, l[0]); Assert.Equal(0.5f, r[0]);
+        pkt[4] = 0x40; // text sub-protocol
+        Assert.False(Vban.TryParse(pkt, out _));
+        Assert.False(Vban.TryParse(pkt.AsSpan(0, 20), out _));
+    }
+
+    [Fact]
+    public void DriftBufferConvertsRates()
+    {
+        var b = new DriftBuffer(2205) { RateRatio = 44100.0 / 48000 };
+        var chunk = new float[441];
+        for (int i = 0; i < 30; i++) b.Write(chunk, chunk);   // 0.3 s at 44.1k (under capacity)
+        var l = new float[480]; var r = new float[480];
+        int reads = 0;
+        while (b.Fill > 2205 + 100 && reads < 1000) { b.Read(l, r); reads++; }
+        // (13230 - 2205) input frames at about 441 per 10 ms read → ~25 reads (a little fewer: it speeds up while over target)
+        Assert.InRange(reads, 22, 26);
+    }
+}
