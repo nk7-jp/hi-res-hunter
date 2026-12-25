@@ -57,11 +57,21 @@ struct LevelMeterView: View {
             Text("推定音源（直近30秒）")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.label)
-            Text(g.title)
+            // 「ロスレスらしい（44.1 kHz の音源）」: the part in brackets goes on its own smaller line
+            // rather than wrapping in the middle of a word.
+            let parts = splitTitle(g.title)
+            Text(parts.0)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(g.lossy == true ? Theme.peak : g.lossy == false ? Theme.accent : Theme.value)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            if let sub = parts.1 {
+                Text(sub)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.value)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
             Text(sourceDetail(g))
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.label)
@@ -69,6 +79,11 @@ struct LevelMeterView: View {
         .padding(.top, 2)
         .explained("推定音源")
         .help(g.detail)
+    }
+
+    private func splitTitle(_ t: String) -> (String, String?) {
+        guard let open = t.firstIndex(of: "（"), t.hasSuffix("）") else { return (t, nil) }
+        return (String(t[..<open]), String(t[t.index(after: open)..<t.index(before: t.endIndex)]))
     }
 
     private func sourceDetail(_ g: BitrateGuess) -> String {
@@ -269,7 +284,10 @@ struct StereoView: View {
         // A tall block (the right column of the standard layout) puts the numbers on top and gives
         // the goniometer the full width; otherwise they sit side by side.
         GeometryReader { geo in
-            if geo.size.height > geo.size.width * 1.15 {
+            // Pick whichever arrangement gives the goniometer the bigger square.
+            let beside = min(geo.size.width - 162, geo.size.height)
+            let below = min(geo.size.width, geo.size.height - 124)
+            if below > beside {
                 VStack(alignment: .leading, spacing: 14) {
                     numbers
                     scope.frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -20,7 +20,7 @@ public sealed class LevelView : MeterControl
         var b = Bounds;
         var f = Frame;
         // 行の数: 6 + 3、区切り 3 本、推定の欄（見出し・結果・根拠）
-        const double rowsHeight = 9 * RowH + 3 * 7 + 52;
+        const double rowsHeight = 9 * RowH + 3 * 7 + 68;
         // 幅があればメーターの右に数値を並べ、なければメーターの下に並べる。
         bool side = b.Width >= 300;
         double meterTop = 4;
@@ -88,8 +88,13 @@ public sealed class LevelView : MeterControl
         Row(new Rect(left, ry, right - left, 50), "推定音源");
         ry += 15;
         var color = g.Lossy switch { true => Palette.Peak, false => Palette.Accent, _ => Palette.Value };
-        DrawFit(ctx, g.Title, left, ry, right - left, 14, color, Palette.SansBold);
+        // 「ロスレスらしい（44.1 kHz の音源）」は括弧の中を小さく 2 行目に
+        string title = g.Title, sub = "";
+        int open = title.IndexOf('（');
+        if (open > 0 && title.EndsWith('）')) { sub = title[(open + 1)..^1]; title = title[..open]; }
+        DrawFit(ctx, title, left, ry, right - left, 14, color, Palette.SansBold);
         ry += 20;
+        if (sub != "") { DrawFit(ctx, sub, left, ry, right - left, 11, Palette.Value, Palette.Sans); ry += 16; }
         var parts = new List<string>();
         if (g.CutoffHz is { } hz) parts.Add($"上限 {hz / 1000:0.0} kHz");
         if (g.ConfidenceText != "") parts.Add(g.ConfidenceText);
