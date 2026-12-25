@@ -66,8 +66,9 @@ public class ShareTests
             await Task.WhenAny(got.Task, Task.Delay(100));
         }
         if (!got.Task.IsCompleted) return; // マルチキャストの使えない環境（一部の CI）では確かめない
-        Assert.Equal("A", got.Task.Result.Name);
-        Assert.Equal(a.Id, got.Task.Result.Sender);
+        var packet = await got.Task;
+        Assert.Equal("A", packet.Name);
+        Assert.Equal(a.Id, packet.Sender);
     }
 }
 
@@ -95,5 +96,26 @@ public class RemoteSourceTests
         Assert.Equal(1, remote.Radar.Head);
         Assert.Equal(17, remote.Radar.Plr(0), 1);
         Assert.Equal("48.0 kHz", remote.Format);
+    }
+}
+
+public class VbanNetTests
+{
+    [Fact]
+    public async Task SenderReachesReceiverOverUdp()
+    {
+        using var rx = new HiResHunter.App.Audio.VbanReceiver(47900);
+        var got = new System.Collections.Concurrent.ConcurrentQueue<(HiResHunter.Core.Vban.Header H, string Src)>();
+        rx.Packet += (_, h, src) => got.Enqueue((h, src));
+        using var tx = new HiResHunter.App.Audio.VbanSender("127.0.0.1", "Test", 48000, port: 47900);
+        var buf = new float[1024];
+        tx.Write(buf, buf);
+        for (int i = 0; i < 150 && got.Count < 4; i++) await Task.Delay(20);
+        Assert.True(got.Count >= 4);
+        Assert.True(got.TryPeek(out var first));
+        Assert.Equal("Test", first.H.StreamName);
+        Assert.Equal("127.0.0.1", first.Src);
+        var stream = Assert.Single(rx.Streams);
+        Assert.Equal(48000, stream.SampleRate);
     }
 }
