@@ -8,6 +8,7 @@ struct HiResHunterApp: App {
     @State private var fileModel = FileAnalysisModel()
     @State private var viewSettings = ViewSettings()
     @State private var lanAudio = LanAudio()
+    @State private var updater = Updater()
 
     var body: some Scene {
         WindowGroup("Hi-Res Hunter") {
@@ -18,10 +19,14 @@ struct HiResHunterApp: App {
                 .environment(fileModel)
                 .environment(viewSettings)
                 .environment(lanAudio)
+                .environment(updater)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 760)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("更新を確認…") { Task { await updater.checkAndReport() } }
+            }
             CommandMenu("表示パネル") {
                 Button(miniPanel.isVisible ? "常時表示パネルを隠す" : "常時表示パネルを表示") {
                     miniPanel.toggle(engine: engine, store: store, settings: viewSettings)

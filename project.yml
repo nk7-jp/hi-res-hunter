@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.8" # Windows 版の Version とそろえる（Mac 版の更新確認がこれで比べる）
     CURRENT_PROJECT_VERSION: "1"
 targets:
   HiResHunter:
@@ -19,6 +19,8 @@ targets:
       properties:
         CFBundleDisplayName: Hi-Res Hunter
         CFBundleName: Hi-Res Hunter
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.music
         NSAudioCaptureUsageDescription: 再生中の音を解析するために、システム音声を取得します。
         NSLocalNetworkUsageDescription: LAN の別の PC と音（VBAN）をやりとりするために使います。

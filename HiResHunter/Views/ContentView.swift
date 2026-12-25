@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var newName = ""
     @State private var showLan = false
     @Environment(LanAudio.self) private var lan
+    @Environment(Updater.self) private var updater
+    @State private var confirmUpdate = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -35,6 +37,19 @@ struct ContentView: View {
         .onChange(of: settings.scale) { _, scale in engine.setFrequencyScale(scale) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
             engine.updateColorSpace(for: (note.object as? NSWindow)?.screen)
+        }
+        .task {
+            // 起動時と、そのあと6時間ごとに新しい版を探す
+            while !Task.isCancelled {
+                await updater.check()
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
+        .alert("Hi-Res Hunter \(updater.availableVersion ?? "") に更新しますか？", isPresented: $confirmUpdate) {
+            Button("更新して開き直す") { Task { await updater.install() } }
+            Button("あとで", role: .cancel) {}
+        } message: {
+            Text("ダウンロードして入れ替え、開き直します。開き直したあと「システムオーディオ録音」の許可をもう一度聞かれるので、「許可」を押してください。")
         }
         .alert("レイアウト名を変更", isPresented: $renaming) {
             TextField("名前", text: $newName)
@@ -85,6 +100,19 @@ struct ContentView: View {
             if mode == .realtime {
                 scaleControls
                 layoutControls(compact: compact)
+            }
+
+            if let version = updater.availableVersion {
+                Button {
+                    confirmUpdate = true
+                } label: {
+                    headerLabel("更新 \(version)", "arrow.down.circle.fill", compact)
+                        .foregroundStyle(Theme.accent)
+                }
+                .help("新しい版 \(version) があります（いまは \(updater.currentVersion)）")
+            } else if updater.state == .downloading {
+                ProgressView().controlSize(.small)
+                    .help("新しい版をダウンロードしています")
             }
 
             Button {
