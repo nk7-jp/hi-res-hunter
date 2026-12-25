@@ -142,13 +142,16 @@ public sealed class BitrateEstimator
 
         if (wall && cutoff < 21_200)
         {
+            // 16 kHz より上は、エンコーダーによって同じビットレートでも残す高さが違う（Apple の AAC 128 kbps は
+            // 約 17.6 kHz まで残す）。非可逆なのは確かでも、ビットレートの数字は「中」までにする。
+            if (cutoff >= 16_400) conf = Math.Min(conf, 2);
             string rate = cutoff switch
             {
                 < 11_500 => "96 kbps 以下",
                 < 14_500 => "96〜128 kbps",
                 < 16_400 => "128 kbps 前後",
-                < 17_700 => "160〜192 kbps",
-                < 19_200 => "192〜256 kbps",
+                < 18_200 => "128〜192 kbps",
+                < 19_400 => "192〜256 kbps",
                 < 20_300 => "256〜320 kbps",
                 _ => "320 kbps 前後",
             };

@@ -34,13 +34,14 @@ public class BitrateTests
     [InlineData(20_000, "256〜320 kbps")]
     [InlineData(20_500, "320 kbps")]
     [InlineData(13_000, "96〜128 kbps")]
+    [InlineData(17_600, "128〜192 kbps")] // Apple AAC 128 kbps
     public void WallGivesBitrate(double wall, string expected)
     {
         var g = Run(48_000, wall);
         Assert.Equal(true, g.Lossy);
         Assert.Contains(expected, g.Title);
         Assert.InRange(g.CutoffHz!.Value, wall - 400, wall + 400);
-        Assert.Equal(3, g.Confidence);
+        Assert.Equal(wall < 16_400 ? 3 : 2, g.Confidence);
     }
 
     [Fact]

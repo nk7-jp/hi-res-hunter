@@ -290,7 +290,7 @@ struct StereoView: View {
             if below > beside {
                 VStack(alignment: .leading, spacing: 14) {
                     numbers
-                    scope.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    scope.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             } else {
                 HStack(spacing: 12) {

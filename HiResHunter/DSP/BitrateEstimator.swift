@@ -139,13 +139,16 @@ final class BitrateEstimator {
         if seconds < 15 { conf = min(conf, wall ? 2 : 1) }
 
         if wall && cutoff < 21_200 {
+            // Above 16 kHz encoders differ at the same bit rate (Apple AAC 128 kbps keeps up to about 17.6 kHz),
+            // so even when it is surely lossy, the number gets at most "medium".
+            if cutoff >= 16_400 { conf = min(conf, 2) }
             let rate: String
             switch cutoff {
             case ..<11_500: rate = "96 kbps 以下"
             case ..<14_500: rate = "96〜128 kbps"
             case ..<16_400: rate = "128 kbps 前後"
-            case ..<17_700: rate = "160〜192 kbps"
-            case ..<19_200: rate = "192〜256 kbps"
+            case ..<18_200: rate = "128〜192 kbps"
+            case ..<19_400: rate = "192〜256 kbps"
             case ..<20_300: rate = "256〜320 kbps"
             default: rate = "320 kbps 前後"
             }
