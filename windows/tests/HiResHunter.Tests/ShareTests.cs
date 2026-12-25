@@ -119,3 +119,20 @@ public class VbanNetTests
         Assert.Equal(48000, stream.SampleRate);
     }
 }
+
+public class ShareDedupTests
+{
+    [Fact]
+    public void PassesEachPacketOnceAndAcceptsARestart()
+    {
+        using var share = new LanShare("test");
+        var sender = Guid.NewGuid();
+        SharePacket P(uint seq) => new(sender, "w1", seq, null, null);
+        Assert.True(share.IsNew(P(10)));
+        Assert.False(share.IsNew(P(10)));   // same packet by broadcast
+        Assert.True(share.IsNew(P(11)));
+        Assert.False(share.IsNew(P(9)));    // late duplicate
+        Assert.True(share.IsNew(P(5000)));  // jump ahead
+        Assert.True(share.IsNew(P(1)));     // the other PC restarted
+    }
+}

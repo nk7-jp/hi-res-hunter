@@ -184,6 +184,11 @@ final class LanShare: @unchecked Sendable {
     private var sendFD: Int32 = -1
     private var seq: UInt32 = 0
     private var group = sockaddr_in()
+    /// Directed broadcast of each LAN interface. Some Wi-Fi access points drop multicast
+    /// between wired and wireless, so packets go out both ways.
+    private var broadcasts: [sockaddr_in] = []
+    /// Last sequence per sender, to drop the second copy (touched only on the receive thread).
+    private var lastSeq: [[UInt8]: UInt32] = [:]
     private let lock = NSLock()
     private var closed = false
     var sending = true
@@ -200,6 +205,16 @@ final class LanShare: @unchecked Sendable {
         inet_pton(AF_INET, ShareProtocol.group, &group.sin_addr)
 
         sendFD = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        var on: Int32 = 1
+        setsockopt(sendFD, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
+        broadcasts = Self.localInterfaces().map { iface in
+            var b = sockaddr_in()
+            b.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            b.sin_family = sa_family_t(AF_INET)
+            b.sin_port = ShareProtocol.port.bigEndian
+            b.sin_addr.s_addr = iface.address.s_addr | ~iface.mask.s_addr
+            return b
+        }
         var ttl: UInt8 = 1
         setsockopt(sendFD, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, socklen_t(MemoryLayout<UInt8>.size))
         _ = fcntl(sendFD, F_SETFL, fcntl(sendFD, F_GETFL) | O_NONBLOCK)
@@ -221,8 +236,8 @@ final class LanShare: @unchecked Sendable {
         guard bound == 0 else { error = "LAN の受信を始められませんでした（\(errno)）"; return }
         // Join on every IPv4 interface that is up (Wi-Fi and wired).
         var joined = false
-        for address in Self.localAddresses() {
-            var mreq = ip_mreq(imr_multiaddr: group.sin_addr, imr_interface: address)
+        for iface in Self.localInterfaces() {
+            var mreq = ip_mreq(imr_multiaddr: group.sin_addr, imr_interface: iface.address)
             if setsockopt(recvFD, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, socklen_t(MemoryLayout<ip_mreq>.size)) == 0 { joined = true }
         }
         if !joined {
@@ -256,13 +271,22 @@ final class LanShare: @unchecked Sendable {
 
     private func send(_ data: [UInt8]) {
         guard sendFD >= 0 else { return }
-        data.withUnsafeBytes { b in
-            withUnsafePointer(to: &group) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    _ = sendto(sendFD, b.baseAddress, b.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        for var to in [group] + broadcasts {
+            data.withUnsafeBytes { b in
+                withUnsafePointer(to: &to) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        _ = sendto(sendFD, b.baseAddress, b.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
                 }
             }
         }
+    }
+
+    /// Passes each packet once (it may come by multicast and by broadcast); a big step back means the sender restarted.
+    private func isNew(_ p: ShareProtocol.Packet) -> Bool {
+        if let last = lastSeq[p.sender], p.sequence <= last, last - p.sequence < 1000 { return false }
+        lastSeq[p.sender] = p.sequence
+        return true
     }
 
     private func loop() {
@@ -273,12 +297,13 @@ final class LanShare: @unchecked Sendable {
                 if n < 0, errno != EAGAIN, errno != EWOULDBLOCK, errno != EINTR { return }
                 continue
             }
-            if let p = ShareProtocol.decode(Array(buffer[0..<n])), p.sender != id { onPacket?(p) }
+            if let p = ShareProtocol.decode(Array(buffer[0..<n])), p.sender != id, isNew(p) { onPacket?(p) }
         }
     }
 
-    private static func localAddresses() -> [in_addr] {
-        var list: [in_addr] = []
+    /// IPv4 LAN interfaces that are up (Wi-Fi, wired; also virtual ones such as Parallels).
+    private static func localInterfaces() -> [(address: in_addr, mask: in_addr)] {
+        var list: [(address: in_addr, mask: in_addr)] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0 else { return [] }
         defer { freeifaddrs(ifaddr) }
@@ -287,7 +312,10 @@ final class LanShare: @unchecked Sendable {
             let flags = Int32(i.pointee.ifa_flags)
             if let a = i.pointee.ifa_addr, a.pointee.sa_family == sa_family_t(AF_INET),
                flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0, flags & IFF_MULTICAST != 0 {
-                list.append(a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr })
+                let address = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                let mask = i.pointee.ifa_netmask?.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                    ?? in_addr(s_addr: 0xFFFF_FFFF)
+                list.append((address, mask))
             }
             p = i.pointee.ifa_next
         }
