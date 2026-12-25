@@ -28,7 +28,11 @@ struct LevelMeterView: View {
                 }
             }
             .font(.system(size: 11, design: .monospaced))
-            .frame(minWidth: 170)
+            // In a narrow window the numbers shrink instead of being cut off at the right edge.
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(minWidth: 0)
+            .layoutPriority(1)
         }
     }
 
