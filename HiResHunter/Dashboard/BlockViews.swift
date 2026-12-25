@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// Draws one block's content. Each case reads only its own model, so SwiftUI
@@ -52,38 +51,12 @@ struct SpectrumBlock: View {
         s.fftSize = model.fftSize
         let current = SpectrumRange.choices.contains(floor) ? floor : -120
         return SpectrumView(snapshot: s, floorDB: Float(current))
-            .overlay(alignment: .topTrailing) {
-                // Text toggles like MusicScope's "-200dB Mode": the chosen one is green.
-                TextToggles(choices: SpectrumRange.choices.map { ($0, "\($0) dB") }, selection: $floor,
-                            help: "縦軸の下限。-200 dB にすると、とても小さい音やノイズの床まで見える")
-                    .padding(4)
-            }
-    }
-}
-
-/// A row of words that work as switches; the chosen one is drawn in the accent colour.
-struct TextToggles<Value: Hashable>: View {
-    let choices: [(Value, String)]
-    @Binding var selection: Value
-    var help = ""
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(choices, id: \.0) { item in
-                let value = item.0
-                Button { selection = value } label: {
-                    Text(item.1)
-                        .font(.system(size: 10, weight: selection == value ? .semibold : .regular))
-                        .foregroundStyle(selection == value ? Theme.accent : Theme.label)
+            .contextMenu {
+                Picker("縦軸の下限", selection: $floor) {
+                    ForEach(SpectrumRange.choices, id: \.self) { Text("\($0) dB").tag($0) }
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                .pickerStyle(.inline)
             }
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Color.black.opacity(0.35), in: Capsule())
-        .help(help)
     }
 }
 
@@ -96,10 +69,12 @@ struct SpectrogramOrWaterfallBlock: View {
         Group {
             if waterfall { WaterfallBlock(model: model) } else { SpectrogramBlock(model: model) }
         }
-        .overlay(alignment: .topTrailing) {
-            TextToggles(choices: [(false, "スペクトログラム"), (true, "ウォーターフォール")], selection: $waterfall,
-                        help: "スペクトログラム（縦が周波数で左へ流れる）と、ウォーターフォール（横が周波数で下へ流れる）を切り替える")
-                .padding(4)
+        .contextMenu {
+            Picker("表示", selection: $waterfall) {
+                Text("スペクトログラム").tag(false)
+                Text("ウォーターフォール").tag(true)
+            }
+            .pickerStyle(.inline)
         }
     }
 }

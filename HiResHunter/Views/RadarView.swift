@@ -215,11 +215,12 @@ struct RadarBlock: View {
                     head: model.head, slotSeconds: 0.1, integrated: model.integrated,
                     caption: "1周 \(model.revolution / 60) 分", showPLR: showPLR, showMomentary: showMomentary,
                     center: RadarCanvas.centers.contains(center) ? center : -60)
-            .overlay(alignment: .topTrailing) {
-                TextToggles(choices: RadarCanvas.centers.map { ($0, "中心 \($0)") }, selection: $center,
-                            help: "円の中心の値。-40 や -24 にすると、大きい音の差が広がって見やすくなる")
-            }
             .contextMenu {
+                Picker("中心", selection: $center) {
+                    ForEach(RadarCanvas.centers, id: \.self) { Text("中心 \($0) dB").tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
                 ForEach(RadarModel.revolutionSeconds, id: \.self) { s in
                     Button("1周 \(s / 60) 分") { model.revolution = s }
                 }
