@@ -23,7 +23,7 @@ jobs:
       - run: dotnet test
       - run: dotnet publish src/HiResHunter.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o publish
       # 古い版（0.0.1）が、上でできた版に自分で入れ替わることを確かめる
-      - run: dotnet publish src/HiResHunter.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:Version=0.0.1 -p:UpdateFeed=http://127.0.0.1:8123/ -o old
+      - run: dotnet publish src/HiResHunter.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -p:Version=0.0.1 -p:UpdateFeed=http://127.0.0.1:8123/ -o old
       - run: python packaging/test-update.py old/HiResHunter.exe publish/HiResHunter.exe
       - uses: actions/upload-artifact@v7
         with: { name: HiResHunter-Windows, path: windows/publish/HiResHunter.exe, if-no-files-found: error }

@@ -32,15 +32,23 @@ assert sha(target / inner) != want, "はじめから同じ版になっている"
 exe = target / "Contents/MacOS/HiResHunter" if inner else target
 code = subprocess.run([exe, "--update"], timeout=300).returncode
 assert code == 0, f"更新の終了コード {code}"
-assert sha(target / inner) == want, "新しい版に入れ替わっていない"
 
-# 新しい版が起動し、前の版を片付けるまで待つ
-old = target.with_name(target.name + ".old")
-for _ in range(60):
-    if not old.exists():
+# 入れ替え役が置き換え、新しい版が起動して前の版と入れ替え役を片付けるまで待つ
+rest = [target.with_name(target.name + x) for x in (".old", ".new", ".copy")]
+
+
+def swapped():
+    try:
+        return sha(target / inner) == want and not any(p.exists() for p in rest)
+    except OSError:  # ちょうど入れ替えている
+        return False
+
+
+for _ in range(90):
+    if swapped():
         break
     time.sleep(1)
-assert not old.exists(), "新しい版が起動していないか、前の版が残っている"
+assert swapped(), f"入れ替わっていないか、残りがある: {[p.name for p in target.parent.iterdir()]}"
 time.sleep(5)
 if inner:
     subprocess.run(["codesign", "--verify", "--deep", "--strict", target], check=True)

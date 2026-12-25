@@ -697,7 +697,10 @@ public sealed class MainWindow : Window
     private async Task WatchUpdatesAsync()
     {
         _ = _updater.CleanUpAsync();
+        if ((Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Args is ["--update-failed", var reason])
+            _updateStatus.Text = "新しい版に入れ替えられなかったため、前の版に戻しました: " + reason;
         using var timer = new PeriodicTimer(TimeSpan.FromHours(6));
+        if (_updateStatus.Text?.StartsWith("新しい版に入れ替えられなかった") == true) await Task.Delay(TimeSpan.FromSeconds(30));
         do { await CheckUpdateAsync(); } while (_update == null && await timer.WaitForNextTickAsync());
     }
 
@@ -724,14 +727,9 @@ public sealed class MainWindow : Window
         {
             await _updater.DownloadAsync(update, new Progress<int>(p => _updateStatus.Text = $"新しい版をダウンロードしています… {p}%"));
             _updateStatus.Text = "新しい版に入れ替えています…";
-            if (await _updater.InstallAsync())
-            {
-                (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
-                return;
-            }
-            _update = null;
-            _updateNow.IsVisible = false;
-            _updateStatus.Text = "新しい版に入れ替えました。アプリを閉じて開き直してください。";
+            _updater.Install();
+            (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+            return;
         }
         catch (UpdateException e) { _updateStatus.Text = e.Message; }
         finally
