@@ -186,17 +186,19 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(_topmost, "このウインドウをいつも手前に出す");
         ToolTip.SetTip(_mini, "いつも手前に出る小さなパネル。ドラッグで動かせて、画面の端に吸い付く");
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        // Three groups that wrap onto a second row when the window is narrow, instead of overlapping.
+        StackPanel Group() => new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 18, 2) };
+        var left = Group();
         left.Children.Add(new TextBlock { Text = "取り込む出力", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
         left.Children.Add(_devices);
         left.Children.Add(_startStop);
         left.Children.Add(reset);
-        left.Children.Add(new Border { Width = 12 });
-        left.Children.Add(new TextBlock { Text = "表示する音", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
-        left.Children.Add(_sources);
-        left.Children.Add(_send);
-        left.Children.Add(_lanButton);
-        left.Children.Add(_mixerButton);
+        var share = Group();
+        share.Children.Add(new TextBlock { Text = "表示する音", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
+        share.Children.Add(_sources);
+        share.Children.Add(_send);
+        share.Children.Add(_lanButton);
+        share.Children.Add(_mixerButton);
         ToolTip.SetTip(_mixerButton, "ミキサーの画面にする（もう一度押すと元の画面に戻る）。入力を何本か混ぜて、音量・EQ・コンプをかけて流す");
         _mixerButton.IsCheckedChanged += (_, _) =>
         {
@@ -207,16 +209,22 @@ public sealed class MainWindow : Window
         };
         ToolTip.SetTip(_lanButton, "このPCの音を LAN で別の PC へ送る・LAN の音を受け取って鳴らす（VBAN。Mac 版や VoiceMeeter と互換）");
         _lanButton.Flyout = new Flyout { Content = _lanPanel, Placement = PlacementMode.BottomEdgeAlignedLeft };
-        left.Children.Add(new Border { Width = 12 });
-        left.Children.Add(new TextBlock { Text = "画面", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
-        left.Children.Add(_layouts);
-        left.Children.Add(_explain);
-        left.Children.Add(_topmost);
-        left.Children.Add(_mini);
-        var top = new DockPanel { Margin = new Thickness(8, 6), LastChildFill = false };
+        var view = Group();
+        view.Children.Add(new TextBlock { Text = "画面", Foreground = Palette.Label, VerticalAlignment = VerticalAlignment.Center });
+        view.Children.Add(_layouts);
+        view.Children.Add(_explain);
+        view.Children.Add(_topmost);
+        view.Children.Add(_mini);
+        var groups = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        groups.Children.Add(left);
+        groups.Children.Add(share);
+        groups.Children.Add(view);
+        var top = new DockPanel { Margin = new Thickness(8, 4) };
         DockPanel.SetDock(_updateNow, Dock.Right);
+        _updateNow.VerticalAlignment = VerticalAlignment.Top;
+        _updateNow.Margin = new Thickness(6, 2, 0, 2);
         top.Children.Add(_updateNow);
-        top.Children.Add(left);
+        top.Children.Add(groups);
 
         var check = new Button { Content = "更新を確認", Padding = new Thickness(8, 2) };
         check.Click += async (_, _) => await CheckUpdateAsync();
