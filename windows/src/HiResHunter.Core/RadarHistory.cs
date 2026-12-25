@@ -46,8 +46,21 @@ public sealed class RadarHistory
         return float.IsFinite(p) && float.IsFinite(m) && m > -70 ? p - m : float.NegativeInfinity;
     }
 
-    public static readonly float[] Rings = [-60, -40, -24, -12, -6, 0, 3];
-    public static readonly double[] RingPositions = [0.16, 0.34, 0.55, 0.73, 0.84, 0.95, 1.0];
+    /// <summary>円の中心の値の選択肢。中心を上げると、大きい音の差が広がって見える。</summary>
+    public static readonly int[] Centers = [-60, -40, -24];
+    public static float[] Rings { get; private set; } = [-60, -40, -24, -12, -6, 0, 3];
+    public static double[] RingPositions { get; private set; } = [0.16, 0.34, 0.55, 0.73, 0.84, 0.95, 1.0];
+    public static int Center { get; private set; } = -60;
+
+    public static void SetCenter(int center)
+    {
+        (Center, Rings, RingPositions) = center switch
+        {
+            -40 => (-40, new float[] { -40, -30, -20, -12, -6, 0, 3 }, new[] { 0.16, 0.32, 0.5, 0.68, 0.82, 0.95, 1.0 }),
+            -24 => (-24, new float[] { -24, -18, -12, -8, -4, 0, 3 }, new[] { 0.16, 0.32, 0.5, 0.68, 0.82, 0.95, 1.0 }),
+            _ => (-60, new float[] { -60, -40, -24, -12, -6, 0, 3 }, new[] { 0.16, 0.34, 0.55, 0.73, 0.84, 0.95, 1.0 }),
+        };
+    }
 
     /// <summary>0…1 of the radius for a level, piecewise linear between the rings.</summary>
     public static double Position(float db)

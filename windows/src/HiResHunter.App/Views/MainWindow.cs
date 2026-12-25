@@ -96,7 +96,9 @@ public sealed class MainWindow : Window
                      (BlockKind.Apps, _apps), (BlockKind.Mixer, _mixerView),
                  })
             _blocks[kind] = new BlockPanel(kind, view);
-        _spectrum.ContextMenu = ScaleMenu();
+        _spectrum.ContextMenu = ScaleMenu(spectrum: true);
+        _spectrum.Bottom = new[] { -60, -90, -120, -200 }.Contains(settings.SpectrumFloor) ? settings.SpectrumFloor : -120;
+        RadarHistory.SetCenter(settings.RadarCenter);
         _spectrogram.ContextMenu = ScaleMenu();
         _radar.ContextMenu = RadarMenu();
         _loudness.ContextMenu = Menu(("リセット（I・最大値・クリップ数）", ResetStatistics));
@@ -274,8 +276,12 @@ public sealed class MainWindow : Window
         if (_viewing == null) ShowNumbers(f, _engineRate);
     }
 
+    private readonly DynamicsTracker _dynamics = new();
+
     private void ShowNumbers(NumberFrame f, double rate)
     {
+        _dynamics.Push(f.Left, f.Right);
+        _level.Dynamics = _dynamics;
         _level.Frame = f;
         _loudness.Frame = f;
         _stereo.Frame = f;
@@ -595,6 +601,7 @@ public sealed class MainWindow : Window
     private void View(RemoteSource? remote)
     {
         _viewing = remote;
+        _dynamics.Reset();
         IGraphSource source = remote == null ? _engine : remote;
         _spectrum.Engine = source;
         _spectrogram.Engine = source;
@@ -737,7 +744,7 @@ public sealed class MainWindow : Window
         return menu;
     }
 
-    private ContextMenu ScaleMenu()
+    private ContextMenu ScaleMenu(bool spectrum = false)
     {
         var menu = new ContextMenu();
         foreach (var (scale, name) in new[] { (FrequencyScale.Log, "対数"), (FrequencyScale.Linear, "リニア") })
@@ -746,10 +753,23 @@ public sealed class MainWindow : Window
             item.Click += (_, _) => SetScale(scale);
             menu.Items.Add(item);
         }
+        var floors = new List<(MenuItem, int)>();
+        if (spectrum)
+        {
+            menu.Items.Add(new Separator());
+            foreach (int db in new[] { -60, -90, -120, -200 })
+            {
+                var item = new MenuItem { Header = $"縦軸の下限: {db} dB", ToggleType = MenuItemToggleType.Radio, GroupName = "floor" };
+                item.Click += (_, _) => { _settings.SpectrumFloor = db; _settings.Save(); _spectrum.Bottom = db; _spectrum.InvalidateVisual(); };
+                floors.Add((item, db));
+                menu.Items.Add(item);
+            }
+        }
         menu.Opening += (_, _) =>
         {
             int i = 0;
-            foreach (var o in menu.Items) if (o is MenuItem m) m.IsChecked = (i++ == 0) == (_settings.Scale == FrequencyScale.Log);
+            foreach (var o in menu.Items) if (o is MenuItem m && m.GroupName == "scale") m.IsChecked = (i++ == 0) == (_settings.Scale == FrequencyScale.Log);
+            foreach (var (m, db) in floors) m.IsChecked = db == (int)_spectrum.Bottom;
         };
         return menu;
     }
@@ -784,6 +804,15 @@ public sealed class MainWindow : Window
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
+        var centers = new List<(MenuItem, int)>();
+        foreach (int c in RadarHistory.Centers)
+        {
+            var item = new MenuItem { Header = $"中心 {c} dB", ToggleType = MenuItemToggleType.Radio, GroupName = "center" };
+            item.Click += (_, _) => { RadarHistory.SetCenter(c); _settings.RadarCenter = c; _settings.Save(); _radar.InvalidateVisual(); };
+            centers.Add((item, c));
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
         var plr = new MenuItem { Header = "PLR の線", ToggleType = MenuItemToggleType.CheckBox };
         plr.Click += (_, _) => { _radar.ShowPlr = !_radar.ShowPlr; _settings.RadarShowPlr = _radar.ShowPlr; _settings.Save(); _radar.InvalidateVisual(); };
         var mom = new MenuItem { Header = "モーメンタリの線", ToggleType = MenuItemToggleType.CheckBox };
@@ -797,6 +826,7 @@ public sealed class MainWindow : Window
         menu.Opening += (_, _) =>
         {
             foreach (var (item, s) in revs) item.IsChecked = _radar.History.Revolution == s;
+            foreach (var (item, c) in centers) item.IsChecked = RadarHistory.Center == c;
             plr.IsChecked = _radar.ShowPlr;
             mom.IsChecked = _radar.ShowMomentary;
         };

@@ -11,6 +11,8 @@ public sealed class Settings
     public string Layout { get; set; } = DashboardLayout.Standard.Name;
     public FrequencyScale Scale { get; set; } = FrequencyScale.Log;
     public int RadarRevolution { get; set; } = 60;
+    public int RadarCenter { get; set; } = -60;
+    public int SpectrumFloor { get; set; } = -120;
     public bool RadarShowPlr { get; set; } = true;
     public bool RadarShowMomentary { get; set; }
     public bool Explain { get; set; }

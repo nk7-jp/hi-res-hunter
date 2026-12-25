@@ -9,7 +9,9 @@ namespace HiResHunter.App.Views;
 /// <summary>周波数ごとの強さ（dBFS）。塗りが今の値、黄色い線がピークホールド。</summary>
 public sealed class SpectrumView : MeterControl
 {
-    private const float Top = 0, Bottom = -120;
+    private const float Top = 0;
+    /// <summary>縦軸の下限（-60 / -90 / -120 / -200 dB）。</summary>
+    public float Bottom { get; set; } = -120;
     private static readonly IBrush Fill = Palette.Brush(Palette.AccentColor, 0.25);
     private static readonly Pen Line = new(Palette.Accent, 1.2);
     private static readonly Pen PeakLine = new(Palette.Peak, 1);
@@ -65,7 +67,8 @@ public sealed class SpectrumView : MeterControl
         var ax = new FrequencyAxis(Scale, rate / 2);
         double Y(float db) => plot.Top + (Top - Math.Clamp(db, Bottom, Top)) / (Top - Bottom) * plot.Height;
 
-        for (int db = 0; db >= -120; db -= 20)
+        int step = Bottom < -150 ? 40 : Bottom > -70 ? 10 : 20;
+        for (int db = 0; db >= Bottom; db -= step)
         {
             double y = Y(db);
             ctx.DrawLine(GridPen, new Point(plot.Left, y), new Point(plot.Right, y));

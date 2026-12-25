@@ -10,7 +10,7 @@ struct BlockContent: View {
     var body: some View {
         switch kind {
         case .spectrum: SpectrumBlock(model: engine.spectrumModel)
-        case .spectrogram: SpectrogramBlock(model: engine.spectrogramModel)
+        case .spectrogram: SpectrogramOrWaterfallBlock(model: engine.spectrogramModel)
         case .level:
             if compact { CompactLevelBlock(model: engine.meterModel) } else { LevelBlock(model: engine.meterModel) }
         case .loudness:
@@ -33,15 +33,49 @@ struct BlockContent: View {
     }
 }
 
+/// Lower end of the spectrum's dB axis, like MusicScope's "-200dB Mode". Remembered between launches.
+enum SpectrumRange {
+    static let key = "jp.nk7.HiResHunter.spectrumFloor"
+    static let choices = [-60, -90, -120, -200]
+}
+
 struct SpectrumBlock: View {
     let model: SpectrumModel
+    @AppStorage(SpectrumRange.key) private var floor = -120
+
     var body: some View {
         var s = AnalysisSnapshot()
         s.spectrum = model.spectrum
         s.spectrumPeak = model.peak
         s.sampleRate = model.sampleRate
         s.fftSize = model.fftSize
-        return SpectrumView(snapshot: s)
+        let current = SpectrumRange.choices.contains(floor) ? floor : -120
+        return SpectrumView(snapshot: s, floorDB: Float(current))
+            .contextMenu {
+                Picker("縦軸の下限", selection: $floor) {
+                    ForEach(SpectrumRange.choices, id: \.self) { Text("\($0) dB").tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
+    }
+}
+
+/// The spectrogram block, switchable in place to the waterfall (remembered between launches).
+struct SpectrogramOrWaterfallBlock: View {
+    let model: SpectrogramModel
+    @AppStorage("jp.nk7.HiResHunter.spectrogramWaterfall") private var waterfall = false
+
+    var body: some View {
+        Group {
+            if waterfall { WaterfallBlock(model: model) } else { SpectrogramBlock(model: model) }
+        }
+        .contextMenu {
+            Picker("表示", selection: $waterfall) {
+                Text("スペクトログラム").tag(false)
+                Text("ウォーターフォール").tag(true)
+            }
+            .pickerStyle(.inline)
+        }
     }
 }
 
@@ -87,7 +121,7 @@ struct LevelBlock: View {
         var s = AnalysisSnapshot()
         s.left = model.left
         s.right = model.right
-        return LevelMeterView(snapshot: s)
+        return LevelMeterView(snapshot: s, crest: model.crest, plr: model.plr, balance: model.balance, bitrate: model.bitrate)
     }
 }
 
