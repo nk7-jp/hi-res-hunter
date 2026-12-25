@@ -144,7 +144,7 @@ final class AnalysisEngine {
     /// The PC being shown; nil shows this Mac.
     private(set) var viewing: RemoteSource?
     /// Whether this Mac's analysis is shared on the LAN (remembered).
-    var shareSending: Bool = UserDefaults.standard.object(forKey: "jp.nk7.HiResHunter.shareSend") as? Bool ?? true {
+    var shareSending: Bool = UserDefaults.standard.object(forKey: "jp.nk7.HiResHunter.shareSend") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(shareSending, forKey: "jp.nk7.HiResHunter.shareSend")
             share.sending = shareSending
