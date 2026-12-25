@@ -4,6 +4,7 @@ Mac で再生中の音や音声ファイルを解析する、自分用のオー�
 
 - 対応: macOS 14.2 以降、Apple シリコン
 - 言語: Swift / SwiftUI
+- Windows 版（再生中の音のリアルタイム解析）は [`windows/`](#windows-版) にある
 
 ## ビルド方法
 
@@ -54,3 +55,33 @@ Core Audio のプロセスタップで、Mac から出ている音をそのま�
 | ダイナミクス | DR（TT DR メーター方式）、サンプルピーク、トゥルーピーク、RMS、クレストファクタ、クリップ数 |
 | ステレオ | 位相相関、S/M 比、L/R バランス |
 | 表示 | 全体のスペクトログラム（リニア周波数）、平均・最大スペクトル、波形 |
+
+## Windows 版
+
+`windows/` にある、再生中の音をリアルタイムで解析する Windows 版。C# / .NET 10 / Avalonia で書き直したもので、解析の計算は Mac 版と同じ。
+
+- 対応: Windows 10 / 11（x64）
+- 取り込み: WASAPI のループバック（共有モード）。選んだ出力デバイスで Windows が混ぜたあとの音を取り込む。形式はそのデバイスの「既定の形式」になる。VB-Audio などの仮想デバイスも選べる。排他モードや ASIO で再生した音は Windows を通らないので取り込めない
+- 画面: スペクトラム、円形グラフ（ラウドネスの履歴、1周1分〜10分）、レベル、スペクトログラム、ラウドネス、ステレオ、アプリごとの音量。並びは「リアルタイム監視」（標準）「ラウドネス」「周波数」「音量ミキサー」から選ぶ。説明モード、最前面、いつも手前に出るミニパネル（端に吸い付く）
+- アプリごとの音量: 取り込んでいる出力デバイスに音を出しているアプリの一覧、メーター、音量、ミュート。Windows の音量ミキサーと同じ設定を操作する
+- LAN の共有: 同じ LAN の Hi-Res Hunter どうしで、解析結果（数値・円形グラフ・スペクトラム。音そのものは送らない）をやりとりする。「表示する音」で「このPC」かほかの PC を選ぶ。送るのは「LANに送る」がオンのとき。UDP マルチキャスト（239.255.77.77:47877）で、家の外とはつながらない。初めて開くと Windows のファイアウォールが許可を聞くので、「プライベート ネットワーク」を許可する
+- 更新: 画面右下の「更新を確認」、または起動時に自動で確認。新しい版があると右上に更新ボタンが出る
+- 設定は `%APPDATA%\HiResHunter\settings.json`
+
+### 入手と公開
+
+GitHub Actions の「Windows版」が、PR ごとにテストと 1 つの exe へのビルドをする。`windows/src/HiResHunter.App/HiResHunter.App.csproj` の `Version` を上げて main にマージすると、Releases に `HiResHunter.exe` と `HiResHunter.exe.json`（更新の確認用）を公開する。署名はないので、スマート アプリ コントロールがオンの PC では開けない。
+
+### 開発
+
+```sh
+cd windows
+dotnet test                     # 解析の計算のテスト
+dotnet run --project src/HiResHunter.App
+```
+
+Windows 以外では音を取り込めない。画面を確かめるときは `HIRESHUNTER_DEMO=1` を付けて起動すると、作った音を流して解析する。
+
+- `windows/src/HiResHunter.Core`: 解析（FFT、レベルとトゥルーピーク、ラウドネス、ステレオ、円形グラフの履歴、並び）と LAN の共有（`ShareProtocol.cs`・`LanShare.cs`）。OS に依存しない。Mac 版に入れるときもこの形に合わせる
+- `windows/src/HiResHunter.App`: 取り込み（`Audio/LoopbackCapture.cs`）、解析スレッド（`Audio/AnalysisEngine.cs`）、画面（`Views/`）、更新（`Services/Updater.cs`）
+- `windows/tests`: EBU の 1 kHz / -23 dBFS が -23 LUFS になるか、トゥルーピーク、FFT、取り込み形式の読み替えなど

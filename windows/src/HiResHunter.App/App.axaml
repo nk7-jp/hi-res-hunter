@@ -1,0 +1,15 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="HiResHunter.App.App" Name="Hi-Res Hunter" RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme DensityStyle="Compact">
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#2FB3A0" RegionColor="#0F1214" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Yu Gothic UI, Segoe UI, Noto Sans CJK JP, $Default" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Background" Value="#0F1214" />
+    </Style>
+  </Application.Styles>
+</Application>
